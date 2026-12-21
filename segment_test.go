@@ -2,6 +2,8 @@ package bwarr
 
 import (
 	"math/bits"
+	"math/rand"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -152,6 +154,68 @@ func Test_mergeSegments(t *testing.T) {
 	}
 }
 
+// Compares mergeSegmentsClean with a plain stable merge on blocks that interleave and on blocks that do not,
+// for block lengths below and above disjointBlocksMinLen. stabVal.seq tells equal elements apart.
+func Test_mergeSegmentsClean_MatchesPlainMerge(t *testing.T) {
+	t.Parallel()
+	// Value ranges of the low and the high block. The blocks share one value in the "touching" layouts
+	// and two values in the "overlapping" ones.
+	layouts := []struct {
+		name             string
+		lowMin, lowMax   int
+		highMin, highMax int
+	}{
+		{name: "interleaved", lowMin: 0, lowMax: 9, highMin: 0, highMax: 9},
+		{name: "low block below high block", lowMin: 0, lowMax: 4, highMin: 5, highMax: 9},
+		{name: "low block touching high block from below", lowMin: 0, lowMax: 5, highMin: 5, highMax: 9},
+		{name: "low block overlapping high block from below", lowMin: 0, lowMax: 6, highMin: 5, highMax: 9},
+		{name: "high block below low block", lowMin: 5, lowMax: 9, highMin: 0, highMax: 4},
+		{name: "high block touching low block from below", lowMin: 5, lowMax: 9, highMin: 0, highMax: 5},
+		{name: "high block overlapping low block from below", lowMin: 5, lowMax: 9, highMin: 0, highMax: 6},
+	}
+	r := rand.New(rand.NewSource(42))
+	seq := 0
+	sortedBlock := func(length, minVal, maxVal int) []stabVal {
+		block := make([]stabVal, length)
+		for i := range block {
+			seq++
+			block[i] = stabVal{val: minVal + r.Intn(maxVal-minVal+1), seq: seq}
+		}
+		block[0].val, block[length-1].val = minVal, maxVal // Blocks of two or more elements span the whole range.
+		slices.SortStableFunc(block, stabValCmp)
+		return block
+	}
+
+	for _, layout := range layouts {
+		for blockLen := 1; blockLen <= 4*disjointBlocksMinLen; blockLen *= 2 {
+			low := sortedBlock(blockLen, layout.lowMin, layout.lowMax)
+			high := sortedBlock(blockLen, layout.highMin, layout.highMax)
+
+			want := make([]stabVal, 0, 2*blockLen) // Plain stable merge: the high element goes first on ties.
+			l, h := 0, 0
+			for l < blockLen && h < blockLen {
+				if stabValCmp(high[h], low[l]) <= 0 {
+					want = append(want, high[h])
+					h++
+				} else {
+					want = append(want, low[l])
+					l++
+				}
+			}
+			want = append(append(want, high[h:]...), low[l:]...)
+
+			// The high block sits at the end of a larger segment, as it does during an insert.
+			lowSeg := segment[stabVal]{elements: low, deleted: newLayeredBitSet(blockLen), deletedNum: 0}
+			highSeg := makeSegment[stabVal](bits.Len(uint(4*blockLen)) - 1)
+			copy(highSeg.elements[3*blockLen:], high)
+			mergeSegmentsClean(&lowSeg, &highSeg, stabValCmp, 3*blockLen)
+
+			require.Equalf(t, want, highSeg.elements[2*blockLen:], "%s, block length %d", layout.name, blockLen)
+			require.Equalf(t, make([]stabVal, 2*blockLen), highSeg.elements[:2*blockLen], "%s, block length %d: free space", layout.name, blockLen)
+		}
+	}
+}
+
 func Test_mergeSegmentsForDel(t *testing.T) {
 	t.Parallel()
 
@@ -233,7 +297,7 @@ func Test_findsOnFullyDeletedSegment(t *testing.T) {
 // reachable only when the bitset's firstUnset cache understates the first live element.
 func Test_findRightmostNotDeletedCorruptedCache(t *testing.T) {
 	t.Parallel()
-	seg := segment[int64]{elements: []int64{7, 7, 7, 7}, deleted: boolsToLayeredBitSet([]bool{true, true, true, false}), deletedNum: 3} //nolint:exhaustruct
+	seg := segment[int64]{elements: []int64{7, 7, 7, 9}, deleted: boolsToLayeredBitSet([]bool{true, true, true, false}), deletedNum: 3} //nolint:exhaustruct
 	seg.deleted.firstUnset = 0                                                                                                          // Below the real first live element (3).
 	assert.Equal(t, -1, seg.findRightmostNotDeleted(int64Cmp, 7))
 }
@@ -389,6 +453,79 @@ func Test_findRightmostNotDeleted(t *testing.T) {
 			t.Parallel()
 			assert.Equalf(t, tt.want, tt.seg.findRightmostNotDeleted(int64Cmp, tt.val), "searchInSegment(%v, %v)", tt.seg, tt.val)
 		})
+	}
+}
+
+// Covers every outcome of the range probes that findRightmostNotDeleted makes before the binary search.
+func Test_findRightmostNotDeleted_RangeProbes(t *testing.T) {
+	t.Parallel()
+	elements := []int64{10, 10, 20, 30, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 140, 150, 150, 160}
+	deleted := make([]bool, len(elements))
+	for _, i := range []int{0, 1, 18, 19} {
+		deleted[i] = true
+	}
+	seg := segment[int64]{elements: elements, deleted: boolsToLayeredBitSet(deleted), deletedNum: 4}
+	validateSegment(t, seg, int64Cmp)
+
+	tests := []struct {
+		name string
+		val  int64
+		want int
+	}{
+		{name: "above the last live element", val: 155, want: -1},
+		{name: "above the last live element, equal to a deleted one", val: 160, want: -1},
+		{name: "equal to the last live element, a deleted equal one follows", val: 150, want: 17},
+		{name: "gap right below the last live element", val: 145, want: -1},
+		{name: "duplicates right below the last live element", val: 140, want: 16},
+		{name: "gap inside the range", val: 95, want: -1},
+		{name: "duplicates inside the range", val: 30, want: 4},
+		{name: "equal to the first live element", val: 20, want: 2},
+		{name: "below the first live element", val: 15, want: -1},
+		{name: "below the first live element, equal to a deleted one", val: 10, want: -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, seg.findRightmostNotDeleted(int64Cmp, tt.val))
+		})
+	}
+}
+
+// Compares findRightmostNotDeleted with a linear scan on random segments.
+func Test_findRightmostNotDeleted_MatchesLinearScan(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewSource(42))
+	for range 2000 {
+		size := 1 + r.Intn(64)
+		seg := segment[int64]{elements: make([]int64, size), deleted: newLayeredBitSet(size), deletedNum: 0}
+		val, live := int64(0), true
+		for i := range seg.elements {
+			if i == 0 || r.Intn(3) == 0 { // Start a new run of equal elements, sometimes with a gap before it.
+				val += 1 + r.Int63n(2)
+				live = true
+			}
+			seg.elements[i] = val
+			if live && r.Intn(3) == 0 { // Inside a run, deleted elements go after the live ones.
+				live = false
+			}
+			if !live {
+				seg.deleted.Set(i)
+				seg.deletedNum++
+			}
+		}
+		if seg.deletedNum < size { // validateSegment does not support segments without live elements.
+			validateSegment(t, seg, int64Cmp)
+		}
+
+		for v := int64(0); v <= val+1; v++ {
+			want := -1
+			for i, el := range seg.elements {
+				if el == v && !seg.deleted.Get(i) {
+					want = i
+				}
+			}
+			require.Equalf(t, want, seg.findRightmostNotDeleted(int64Cmp, v), "val %d in %v, deleted %v", v, seg.elements, seg.deleted.layers[0])
+		}
 	}
 }
 
@@ -763,6 +900,8 @@ func Test_segment_min_ComparisonCount(t *testing.T) {
 	t.Parallel()
 	const rank = 16
 	const size = 1 << rank
+	// The binary search with its neighbour and equality checks, plus the two range probes of findRightmostNotDeleted.
+	const maxSearchComparisons = rank + 1 + 2 + 2
 	tests := []struct {
 		name           string
 		minBegin       int
@@ -770,9 +909,9 @@ func Test_segment_min_ComparisonCount(t *testing.T) {
 		liveEnd        int
 		maxComparisons int
 	}{
-		{name: "all equal", minEnd: size, liveEnd: size, maxComparisons: bits.Len(uint(size)) + 2},
-		{name: "equal minimum prefix", minEnd: size / 2, liveEnd: size / 2, maxComparisons: bits.Len(uint(size)) + 2},
-		{name: "deleted prefix and equal suffix", minBegin: 128, minEnd: size/2 + 128, liveEnd: size / 4, maxComparisons: bits.Len(uint(size)) + 2},
+		{name: "all equal", minEnd: size, liveEnd: size, maxComparisons: maxSearchComparisons},
+		{name: "equal minimum prefix", minEnd: size / 2, liveEnd: size / 2, maxComparisons: maxSearchComparisons},
+		{name: "deleted prefix and equal suffix", minBegin: 128, minEnd: size/2 + 128, liveEnd: size / 4, maxComparisons: maxSearchComparisons},
 		{name: "unique minimum", minBegin: 128, minEnd: 129, liveEnd: 129, maxComparisons: 1},
 	}
 	for _, tt := range tests {
