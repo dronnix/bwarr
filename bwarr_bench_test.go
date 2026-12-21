@@ -151,6 +151,86 @@ func BenchmarkQA_DeleteMax(b *testing.B) {
 	}
 }
 
+func BenchmarkQA_InsertInc(b *testing.B) {
+	bwa := newIncBWArr()
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := range b.N {
+		bwa.Insert(incKey(elemsOnStart + i))
+	}
+}
+
+// Any stored key: half of the lookups end in the highest segment, the rest go through lower ones.
+func BenchmarkQA_HasFoundInc(b *testing.B) {
+	bwa := newIncBWArr()
+	preparedData := make([]int64, b.N)
+	for i := range b.N {
+		preparedData[i] = incKey(rand.Intn(elemsOnStart))
+	}
+
+	b.SetBytes(8) //nolint:exhaustruct
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := range b.N {
+		if !bwa.Has(preparedData[i]) {
+			b.Fail()
+		}
+	}
+}
+
+// One of the newest keys: it sits in a low-rank segment, and every segment above it holds only smaller keys.
+func BenchmarkQA_HasFoundRecentInc(b *testing.B) {
+	const recentKeys = 1024
+	bwa := newIncBWArr()
+	preparedData := make([]int64, b.N)
+	for i := range b.N {
+		preparedData[i] = incKey(elemsOnStart - 1 - rand.Intn(recentKeys))
+	}
+
+	b.SetBytes(8) //nolint:exhaustruct
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := range b.N {
+		if !bwa.Has(preparedData[i]) {
+			b.Fail()
+		}
+	}
+}
+
+// A missing key inside the stored range: it falls into the key range of one segment only,
+// the segments above it hold only smaller keys and the segments below it only greater ones.
+func BenchmarkQA_HasNotFoundInc(b *testing.B) {
+	bwa := newIncBWArr()
+	preparedData := make([]int64, b.N)
+	for i := range b.N {
+		preparedData[i] = incKey(rand.Intn(elemsOnStart)) + 1
+	}
+
+	b.SetBytes(8) //nolint:exhaustruct
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := range b.N {
+		if bwa.Has(preparedData[i]) {
+			b.Fail()
+		}
+	}
+}
+
+// incKey returns the i-th key of the increasing sequence. Keys are even, so key+1 is never stored.
+func incKey(i int) int64 {
+	return int64(i) * 2
+}
+
+// newIncBWArr creates a BWArr and fills it with the first elemsOnStart keys of the increasing sequence.
+func newIncBWArr() *BWArr[int64] {
+	bwa := New(int64Cmp, elemsOnStart)
+	for i := range elemsOnStart {
+		bwa.Insert(incKey(i))
+	}
+	return bwa
+}
+
 func BenchmarkLongQA_InsertRandom(b *testing.B) {
 	const elems = 128*1024 - 1
 	preparedData := make([]int64, elems)
