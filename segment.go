@@ -36,6 +36,10 @@ func mergeSegments[T any](lowSeg, highSeg *segment[T], cmp CmpFunc[T], highSegRe
 	}
 }
 
+// disjointBlocksMinLen is the smallest block length for which mergeSegmentsClean checks whether the blocks
+// interleave at all. Short merges are the most frequent ones, and the check does not pay off for them.
+const disjointBlocksMinLen = 8
+
 // mergeSegmentsClean is the fast path for merging segments with no deleted elements.
 func mergeSegmentsClean[T any](lowSeg, highSeg *segment[T], cmp CmpFunc[T], highSegReadIdx int) {
 	lowSegEnd := len(lowSeg.elements)
@@ -45,6 +49,20 @@ func mergeSegmentsClean[T any](lowSeg, highSeg *segment[T], cmp CmpFunc[T], high
 	// Sub-slice so the compiler can prove loop indices are in bounds (BCE).
 	highElems := highSeg.elements[:highSegEnd]
 	lowElems := lowSeg.elements[:lowSegEnd]
+
+	// Disjoint blocks: when keys arrive in sorted order the blocks do not interleave,
+	// and one or two comparisons replace the merge loop with a plain copy.
+	if lowSegEnd >= disjointBlocksMinLen {
+		if cmp(highElems[highSegReadIdx], lowElems[lowSegEnd-1]) > 0 { // Every low element goes first.
+			copy(highElems[highSegWriteIdx:], lowElems) // The high block is already in place.
+			return
+		}
+		if cmp(highElems[highSegEnd-1], lowElems[0]) <= 0 { // Every high element goes first, equal ones too.
+			copy(highElems[highSegWriteIdx:], highElems[highSegReadIdx:])
+			copy(highElems[highSegReadIdx:], lowElems)
+			return
+		}
+	}
 
 	lowSegReadIdx := 0
 

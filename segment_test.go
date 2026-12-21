@@ -1,7 +1,9 @@
 package bwarr
 
 import (
+	"math/bits"
 	"math/rand"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -149,6 +151,68 @@ func Test_mergeSegments(t *testing.T) {
 			mergeSegments(&tt.seg1, tt.result, int64Cmp, seg2Len)
 			segmentsEqual(t, tt.expected, *tt.result)
 		})
+	}
+}
+
+// Compares mergeSegmentsClean with a plain stable merge on blocks that interleave and on blocks that do not,
+// for block lengths below and above disjointBlocksMinLen. stabVal.seq tells equal elements apart.
+func Test_mergeSegmentsClean_MatchesPlainMerge(t *testing.T) {
+	t.Parallel()
+	// Value ranges of the low and the high block. The blocks share one value in the "touching" layouts
+	// and two values in the "overlapping" ones.
+	layouts := []struct {
+		name             string
+		lowMin, lowMax   int
+		highMin, highMax int
+	}{
+		{name: "interleaved", lowMin: 0, lowMax: 9, highMin: 0, highMax: 9},
+		{name: "low block below high block", lowMin: 0, lowMax: 4, highMin: 5, highMax: 9},
+		{name: "low block touching high block from below", lowMin: 0, lowMax: 5, highMin: 5, highMax: 9},
+		{name: "low block overlapping high block from below", lowMin: 0, lowMax: 6, highMin: 5, highMax: 9},
+		{name: "high block below low block", lowMin: 5, lowMax: 9, highMin: 0, highMax: 4},
+		{name: "high block touching low block from below", lowMin: 5, lowMax: 9, highMin: 0, highMax: 5},
+		{name: "high block overlapping low block from below", lowMin: 5, lowMax: 9, highMin: 0, highMax: 6},
+	}
+	r := rand.New(rand.NewSource(42))
+	seq := 0
+	sortedBlock := func(length, minVal, maxVal int) []stabVal {
+		block := make([]stabVal, length)
+		for i := range block {
+			seq++
+			block[i] = stabVal{val: minVal + r.Intn(maxVal-minVal+1), seq: seq}
+		}
+		block[0].val, block[length-1].val = minVal, maxVal // Blocks of two or more elements span the whole range.
+		slices.SortStableFunc(block, stabValCmp)
+		return block
+	}
+
+	for _, layout := range layouts {
+		for blockLen := 1; blockLen <= 4*disjointBlocksMinLen; blockLen *= 2 {
+			low := sortedBlock(blockLen, layout.lowMin, layout.lowMax)
+			high := sortedBlock(blockLen, layout.highMin, layout.highMax)
+
+			want := make([]stabVal, 0, 2*blockLen) // Plain stable merge: the high element goes first on ties.
+			l, h := 0, 0
+			for l < blockLen && h < blockLen {
+				if stabValCmp(high[h], low[l]) <= 0 {
+					want = append(want, high[h])
+					h++
+				} else {
+					want = append(want, low[l])
+					l++
+				}
+			}
+			want = append(append(want, high[h:]...), low[l:]...)
+
+			// The high block sits at the end of a larger segment, as it does during an insert.
+			lowSeg := segment[stabVal]{elements: low, deleted: newLayeredBitSet(blockLen), deletedNum: 0}
+			highSeg := makeSegment[stabVal](bits.Len(uint(4*blockLen)) - 1)
+			copy(highSeg.elements[3*blockLen:], high)
+			mergeSegmentsClean(&lowSeg, &highSeg, stabValCmp, 3*blockLen)
+
+			require.Equalf(t, want, highSeg.elements[2*blockLen:], "%s, block length %d", layout.name, blockLen)
+			require.Equalf(t, make([]stabVal, 2*blockLen), highSeg.elements[:2*blockLen], "%s, block length %d: free space", layout.name, blockLen)
+		}
 	}
 }
 
