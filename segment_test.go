@@ -496,28 +496,9 @@ func Test_findRightmostNotDeleted_MatchesLinearScan(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewSource(42))
 	for range 2000 {
-		size := 1 + r.Intn(64)
-		seg := segment[int64]{elements: make([]int64, size), deleted: newLayeredBitSet(size), deletedNum: 0}
-		val, live := int64(0), true
-		for i := range seg.elements {
-			if i == 0 || r.Intn(3) == 0 { // Start a new run of equal elements, sometimes with a gap before it.
-				val += 1 + r.Int63n(2)
-				live = true
-			}
-			seg.elements[i] = val
-			if live && r.Intn(3) == 0 { // Inside a run, deleted elements go after the live ones.
-				live = false
-			}
-			if !live {
-				seg.deleted.Set(i)
-				seg.deletedNum++
-			}
-		}
-		if seg.deletedNum < size { // validateSegment does not support segments without live elements.
-			validateSegment(t, seg, int64Cmp)
-		}
+		seg, maxVal := randomSegment(t, r, 1+r.Intn(64))
 
-		for v := int64(0); v <= val+1; v++ {
+		for v := int64(0); v <= maxVal+1; v++ {
 			want := -1
 			for i, el := range seg.elements {
 				if el == v && !seg.deleted.Get(i) {
@@ -527,6 +508,59 @@ func Test_findRightmostNotDeleted_MatchesLinearScan(t *testing.T) {
 			require.Equalf(t, want, seg.findRightmostNotDeleted(int64Cmp, v), "val %d in %v, deleted %v", v, seg.elements, seg.deleted.layers[0])
 		}
 	}
+}
+
+// Compares findGTOE and findLess with a linear scan. The off-centre midpoint differs from the centre only
+// for ranges of 16 elements and more, so the segments are both smaller and much larger than that.
+// The values to search for start below the minimum and end above the maximum of the segment.
+func Test_segment_findGTOEAndFindLess_MatchLinearScan(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewSource(42))
+	for range 2000 {
+		seg, maxVal := randomSegment(t, r, 1+r.Intn(200))
+
+		for v := int64(0); v <= maxVal+1; v++ {
+			wantGTOE, wantLess := -1, -1
+			for i, el := range seg.elements {
+				if seg.deleted.Get(i) {
+					continue
+				}
+				if el < v {
+					wantLess = i // The rightmost live element less than v.
+				} else if wantGTOE < 0 {
+					wantGTOE = i // The leftmost live element greater than or equal to v.
+				}
+			}
+			require.Equalf(t, wantGTOE, seg.findGTOE(int64Cmp, v), "findGTOE(%d) in %v, deleted %v", v, seg.elements, seg.deleted.layers[0])
+			require.Equalf(t, wantLess, seg.findLess(int64Cmp, v), "findLess(%d) in %v, deleted %v", v, seg.elements, seg.deleted.layers[0])
+		}
+	}
+}
+
+// randomSegment builds a sorted segment of the given size with runs of equal elements, gaps between
+// the values, and deleted elements. It returns the segment and its largest value; the smallest value
+// is at least 1. The segment may have no live elements at all.
+func randomSegment(t *testing.T, r *rand.Rand, size int) (segment[int64], int64) {
+	seg := segment[int64]{elements: make([]int64, size), deleted: newLayeredBitSet(size), deletedNum: 0}
+	val, live := int64(0), true
+	for i := range seg.elements {
+		if i == 0 || r.Intn(3) == 0 { // Start a new run of equal elements, sometimes with a gap before it.
+			val += 1 + r.Int63n(2)
+			live = true
+		}
+		seg.elements[i] = val
+		if live && r.Intn(3) == 0 { // Inside a run, deleted elements go after the live ones.
+			live = false
+		}
+		if !live {
+			seg.deleted.Set(i)
+			seg.deletedNum++
+		}
+	}
+	if seg.deletedNum < size { // validateSegment does not support segments without live elements.
+		validateSegment(t, seg, int64Cmp)
+	}
+	return seg, val
 }
 
 //nolint:exhaustruct

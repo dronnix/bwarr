@@ -1,6 +1,6 @@
 [
   {
-    "Date": 1797880903,
+    "Date": 1798636292,
     "Tags": [
       "cpu: Apple M5 Max"
     ],
@@ -23,7 +23,7 @@
           {
             "Name": "BenchmarkQA_ReplaceOrInsertNotFound-18",
             "Runs": 1000000,
-            "NsPerOp": 962.9,
+            "NsPerOp": 799.4,
             "Mem": {
               "BytesPerOp": 34,
               "AllocsPerOp": 0,
@@ -33,37 +33,37 @@
           {
             "Name": "BenchmarkQA_ReplaceOrInsertFound-18",
             "Runs": 1000000,
-            "NsPerOp": 177.5,
+            "NsPerOp": 124.5,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
-              "MBPerSec": 45.06
+              "MBPerSec": 64.24
             }
           },
           {
             "Name": "BenchmarkQA_HasFound-18",
             "Runs": 1000000,
-            "NsPerOp": 179.5,
+            "NsPerOp": 123.3,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
-              "MBPerSec": 44.58
+              "MBPerSec": 64.88
             }
           },
           {
             "Name": "BenchmarkQA_HasNotFoundWorst-18",
             "Runs": 1000000,
-            "NsPerOp": 1641,
+            "NsPerOp": 1266,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
-              "MBPerSec": 4.87
+              "MBPerSec": 6.32
             }
           },
           {
             "Name": "BenchmarkQA_Min-18",
             "Runs": 1000000,
-            "NsPerOp": 70.54,
+            "NsPerOp": 70.67,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
@@ -73,7 +73,7 @@
           {
             "Name": "BenchmarkQA_Max-18",
             "Runs": 1000000,
-            "NsPerOp": 32,
+            "NsPerOp": 34.73,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
@@ -83,7 +83,7 @@
           {
             "Name": "BenchmarkQA_Delete-18",
             "Runs": 1000000,
-            "NsPerOp": 521.9,
+            "NsPerOp": 363.1,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
@@ -93,7 +93,7 @@
           {
             "Name": "BenchmarkQA_DeleteMin-18",
             "Runs": 1000000,
-            "NsPerOp": 32.03,
+            "NsPerOp": 32.58,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
@@ -103,7 +103,7 @@
           {
             "Name": "BenchmarkQA_DeleteMax-18",
             "Runs": 1000000,
-            "NsPerOp": 17.67,
+            "NsPerOp": 18.15,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
@@ -113,7 +113,7 @@
           {
             "Name": "BenchmarkQA_InsertInc-18",
             "Runs": 1000000,
-            "NsPerOp": 21.78,
+            "NsPerOp": 10.84,
             "Mem": {
               "BytesPerOp": 34,
               "AllocsPerOp": 0,
@@ -123,31 +123,31 @@
           {
             "Name": "BenchmarkQA_HasFoundInc-18",
             "Runs": 1000000,
-            "NsPerOp": 272.3,
+            "NsPerOp": 160.6,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
-              "MBPerSec": 29.38
+              "MBPerSec": 49.83
             }
           },
           {
             "Name": "BenchmarkQA_HasFoundRecentInc-18",
             "Runs": 1000000,
-            "NsPerOp": 81.98,
+            "NsPerOp": 78.35,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
-              "MBPerSec": 97.58
+              "MBPerSec": 102.11
             }
           },
           {
             "Name": "BenchmarkQA_HasNotFoundInc-18",
             "Runs": 1000000,
-            "NsPerOp": 349.1,
+            "NsPerOp": 235.8,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
-              "MBPerSec": 22.91
+              "MBPerSec": 33.93
             }
           }
         ]
@@ -159,18 +159,18 @@
         "Benchmarks": [
           {
             "Name": "BenchmarkLongQA_InsertRandom-18",
-            "Runs": 314,
-            "NsPerOp": 7653421,
+            "Runs": 313,
+            "NsPerOp": 7624861,
             "Mem": {
-              "BytesPerOp": 1069893,
+              "BytesPerOp": 1069888,
               "AllocsPerOp": 104,
               "MBPerSec": 0
             }
           },
           {
             "Name": "BenchmarkLongQA_AscendRandom-18",
-            "Runs": 1321,
-            "NsPerOp": 1808855,
+            "Runs": 1327,
+            "NsPerOp": 1806548,
             "Mem": {
               "BytesPerOp": 1424,
               "AllocsPerOp": 2,
@@ -179,8 +179,8 @@
           },
           {
             "Name": "BenchmarkLongQA_AscendInc-18",
-            "Runs": 5806,
-            "NsPerOp": 413196,
+            "Runs": 5686,
+            "NsPerOp": 415539,
             "Mem": {
               "BytesPerOp": 1424,
               "AllocsPerOp": 2,
@@ -189,8 +189,8 @@
           },
           {
             "Name": "BenchmarkLongQA_AscendDec-18",
-            "Runs": 7311,
-            "NsPerOp": 331840,
+            "Runs": 7225,
+            "NsPerOp": 332345,
             "Mem": {
               "BytesPerOp": 1424,
               "AllocsPerOp": 2,
@@ -199,8 +199,8 @@
           },
           {
             "Name": "BenchmarkLongQA_AscendRange-18",
-            "Runs": 5790,
-            "NsPerOp": 410867,
+            "Runs": 5799,
+            "NsPerOp": 409508,
             "Mem": {
               "BytesPerOp": 1424,
               "AllocsPerOp": 2,
@@ -209,8 +209,8 @@
           },
           {
             "Name": "BenchmarkLongQA_AscendWithDelSeries-18",
-            "Runs": 5731,
-            "NsPerOp": 416292,
+            "Runs": 5758,
+            "NsPerOp": 410572,
             "Mem": {
               "BytesPerOp": 1424,
               "AllocsPerOp": 2,
@@ -219,8 +219,8 @@
           },
           {
             "Name": "BenchmarkLongQA_DescendRandom-18",
-            "Runs": 1320,
-            "NsPerOp": 1812391,
+            "Runs": 1324,
+            "NsPerOp": 1801461,
             "Mem": {
               "BytesPerOp": 1424,
               "AllocsPerOp": 2,
@@ -229,8 +229,8 @@
           },
           {
             "Name": "BenchmarkLongQA_DescendRangeWithDelSeries-18",
-            "Runs": 7130,
-            "NsPerOp": 330504,
+            "Runs": 7256,
+            "NsPerOp": 330409,
             "Mem": {
               "BytesPerOp": 1424,
               "AllocsPerOp": 2,
@@ -239,8 +239,8 @@
           },
           {
             "Name": "BenchmarkLongQA_UnorderedWalkRandom-18",
-            "Runs": 19686,
-            "NsPerOp": 119802,
+            "Runs": 20011,
+            "NsPerOp": 119410,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
@@ -249,8 +249,8 @@
           },
           {
             "Name": "BenchmarkLongQA_UnorderedWalkWithDelSeries-18",
-            "Runs": 19749,
-            "NsPerOp": 121419,
+            "Runs": 20797,
+            "NsPerOp": 113580,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
@@ -259,8 +259,8 @@
           },
           {
             "Name": "BenchmarkLongQA_SearchGTOEInDelSeries-18",
-            "Runs": 12487604,
-            "NsPerOp": 189.1,
+            "Runs": 12452796,
+            "NsPerOp": 194.4,
             "Mem": {
               "BytesPerOp": 1552,
               "AllocsPerOp": 2,
@@ -269,8 +269,8 @@
           },
           {
             "Name": "BenchmarkLongQA_AscendRangeAcrossDelSeries-18",
-            "Runs": 9575779,
-            "NsPerOp": 251,
+            "Runs": 9355425,
+            "NsPerOp": 263.9,
             "Mem": {
               "BytesPerOp": 1552,
               "AllocsPerOp": 2,
@@ -279,8 +279,8 @@
           },
           {
             "Name": "BenchmarkLongQA_AscendAcrossDelSeries-18",
-            "Runs": 19365,
-            "NsPerOp": 123595,
+            "Runs": 19252,
+            "NsPerOp": 124623,
             "Mem": {
               "BytesPerOp": 1552,
               "AllocsPerOp": 2,
@@ -289,8 +289,8 @@
           },
           {
             "Name": "BenchmarkLongQA_UnorderedWalkAcrossDelSeries-18",
-            "Runs": 39628,
-            "NsPerOp": 60726,
+            "Runs": 41388,
+            "NsPerOp": 57853,
             "Mem": {
               "BytesPerOp": 0,
               "AllocsPerOp": 0,
