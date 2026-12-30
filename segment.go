@@ -210,6 +210,15 @@ func setOrUnset(bs *layeredBitSet, idx int, value bool) {
 	}
 }
 
+// midpointSkewShift moves the split point of the binary searches below the centre of the range:
+// the range is split as 3/8 : 5/8 instead of 1/2 : 1/2.
+// Measured on 3,524,577 random int64 keys: lookups of existing keys are 8-9% faster than with exact halves,
+// lookups of missing keys 1-2% faster, and a search makes about 3% more comparisons.
+// A smaller skew (7/16 : 9/16) gives 3-4% on existing keys for about 1% more comparisons.
+// The skew comes from the layout with segments of a power of two of elements, where it gave 30-40%: there
+// the first probes of exact halves (1/2, 1/4, 3/4, ...) compete for the same cache sets.
+const midpointSkewShift = 2
+
 // returns index of the rightmost element equal to val that is not deleted.
 func (s *segment[T]) findRightmostNotDeleted(cmp CmpFunc[T], val T) int {
 	maxNonDel := s.maxNonDeletedIndex()
@@ -235,7 +244,8 @@ func (s *segment[T]) findRightmostNotDeleted(cmp CmpFunc[T], val T) int {
 	}
 	// The search could skip the last live element, but e = maxNonDel costs 1-2% on random keys (measured).
 	for b < e {
-		m := (b + e) >> 1
+		half := (e - b) >> 1
+		m := b + half - half>>midpointSkewShift
 		cmpRes = cmp(val, elems[m])
 		switch {
 		case cmpRes < 0:
@@ -297,7 +307,8 @@ func (s *segment[T]) findGTOE(cmp CmpFunc[T], val T) int {
 	b := s.minNonDeletedIndex()
 	e := len(elems)
 	for b < e {
-		m := (b + e) >> 1
+		half := (e - b) >> 1
+		m := b + half - half>>midpointSkewShift
 		cmpRes := cmp(val, elems[m])
 		if cmpRes <= 0 {
 			e = m
@@ -321,7 +332,8 @@ func (s *segment[T]) findLess(cmp CmpFunc[T], val T) int {
 	elems := s.elements[:maxNonDel+1]
 	b, e := s.minNonDeletedIndex()-1, maxNonDel
 	for b < e {
-		m := (b+e)>>1 + 1
+		half := (e - b) >> 1
+		m := b + half + 1 - half>>midpointSkewShift
 		cmpRes := cmp(val, elems[m])
 		if cmpRes > 0 {
 			b = m

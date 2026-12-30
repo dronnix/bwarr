@@ -534,7 +534,8 @@ func Test_findRightmostNotDeleted_MatchesLinearScan(t *testing.T) {
 	}
 }
 
-// Compares findGTOE and findLess with a linear scan on segments from 1 to 200 elements.
+// Compares findGTOE and findLess with a linear scan. The off-centre midpoint differs from the centre only
+// for ranges of 8 elements and more, so the segments are both smaller and much larger than that.
 // The values to search for start below the minimum and end above the maximum of the segment.
 func Test_segment_findGTOEAndFindLess_MatchLinearScan(t *testing.T) {
 	t.Parallel()
