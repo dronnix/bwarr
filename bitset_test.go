@@ -2,6 +2,7 @@ package bwarr
 
 import (
 	"math/rand"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1479,4 +1480,57 @@ func Benchmark_Get(b *testing.B) {
 			benchBoolResult = bs.Get(indices[i&1023])
 		}
 	})
+}
+
+// Segment sizes are Fibonacci numbers, so the last word of a layer is usually only partly used.
+// Compares the bitset with a plain []bool model for such sizes.
+func TestLayeredBitSet_ModelNonWordSizes(t *testing.T) {
+	t.Parallel()
+	for _, bitsNum := range []int{1, 3, 55, 89, 144, 233, 4181, 10946, 317811} {
+		t.Run(strconv.Itoa(bitsNum), func(t *testing.T) {
+			t.Parallel()
+			r := rand.New(rand.NewSource(int64(bitsNum)))
+			bs := newLayeredBitSet(bitsNum)
+			model := make([]bool, bitsNum)
+
+			scan := func(from, step int) int { // The closest unset bit from `from` in the given direction.
+				for i := from; i >= 0 && i < bitsNum; i += step {
+					if !model[i] {
+						return i
+					}
+				}
+				return -1
+			}
+
+			for op := range 20000 {
+				// Phases: mostly setting bits (long runs of set bits, full words), then mostly unsetting.
+				setChance := 90
+				if (op/2500)%2 == 1 {
+					setChance = 10
+				}
+				// Work in a window to build long runs of set bits in big bitsets.
+				window := min(bitsNum, 300)
+				idx := (op/5000*1009 + r.Intn(window)) % bitsNum
+				if r.Intn(4) == 0 {
+					idx = bitsNum - 1 - r.Intn(window) // The partly used last word.
+				}
+				if r.Intn(100) < setChance {
+					bs.Set(idx)
+					model[idx] = true
+				} else {
+					bs.Unset(idx)
+					model[idx] = false
+				}
+
+				probe := r.Intn(bitsNum)
+				require.Equal(t, model[probe], bs.Get(probe), "op %d: Get(%d)", op, probe)
+				require.Equal(t, scan(0, 1), bs.FindFirstUnsetBit(), "op %d: FindFirstUnsetBit", op)
+				require.Equal(t, scan(bitsNum-1, -1), bs.FindLastUnsetBit(), "op %d: FindLastUnsetBit", op)
+				for _, from := range []int{probe, idx, bitsNum - 1, 0} {
+					require.Equal(t, scan(from+1, 1), bs.FindNextUnsetBit(from), "op %d: FindNextUnsetBit(%d)", op, from)
+					require.Equal(t, scan(from-1, -1), bs.FindPrevUnsetBit(from), "op %d: FindPrevUnsetBit(%d)", op, from)
+				}
+			}
+		})
+	}
 }

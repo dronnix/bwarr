@@ -1,5 +1,307 @@
 [
   {
+    "Date": 1798643566,
+    "Tags": [
+      "cpu: Apple M5 Max"
+    ],
+    "Suites": [
+      {
+        "Goos": "darwin",
+        "Goarch": "arm64",
+        "Pkg": "github.com/dronnix/bwarr",
+        "Benchmarks": [
+          {
+            "Name": "BenchmarkQA_Insert-18",
+            "Runs": 1000000,
+            "NsPerOp": 88.55,
+            "Mem": {
+              "BytesPerOp": 28,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkQA_ReplaceOrInsertNotFound-18",
+            "Runs": 1000000,
+            "NsPerOp": 667.1,
+            "Mem": {
+              "BytesPerOp": 28,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkQA_ReplaceOrInsertFound-18",
+            "Runs": 1000000,
+            "NsPerOp": 128.5,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 62.27
+            }
+          },
+          {
+            "Name": "BenchmarkQA_HasFound-18",
+            "Runs": 1000000,
+            "NsPerOp": 128.9,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 62.07
+            }
+          },
+          {
+            "Name": "BenchmarkQA_HasNotFoundWorst-18",
+            "Runs": 1000000,
+            "NsPerOp": 889.1,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 9
+            }
+          },
+          {
+            "Name": "BenchmarkQA_Min-18",
+            "Runs": 1000000,
+            "NsPerOp": 52.67,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkQA_Max-18",
+            "Runs": 1000000,
+            "NsPerOp": 22.25,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkQA_Delete-18",
+            "Runs": 1000000,
+            "NsPerOp": 333.4,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkQA_DeleteMin-18",
+            "Runs": 1000000,
+            "NsPerOp": 26.11,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkQA_DeleteMax-18",
+            "Runs": 1000000,
+            "NsPerOp": 14.62,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkQA_InsertInc-18",
+            "Runs": 1000000,
+            "NsPerOp": 11.34,
+            "Mem": {
+              "BytesPerOp": 28,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkQA_HasFoundInc-18",
+            "Runs": 1000000,
+            "NsPerOp": 155.9,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 51.3
+            }
+          },
+          {
+            "Name": "BenchmarkQA_HasFoundRecentInc-18",
+            "Runs": 1000000,
+            "NsPerOp": 68.21,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 117.28
+            }
+          },
+          {
+            "Name": "BenchmarkQA_HasNotFoundInc-18",
+            "Runs": 1000000,
+            "NsPerOp": 200.5,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 39.89
+            }
+          }
+        ]
+      },
+      {
+        "Goos": "darwin",
+        "Goarch": "arm64",
+        "Pkg": "github.com/dronnix/bwarr",
+        "Benchmarks": [
+          {
+            "Name": "BenchmarkLongQA_InsertRandom-18",
+            "Runs": 337,
+            "NsPerOp": 7202141,
+            "Mem": {
+              "BytesPerOp": 1639136,
+              "AllocsPerOp": 148,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_AscendRandom-18",
+            "Runs": 1690,
+            "NsPerOp": 1371891,
+            "Mem": {
+              "BytesPerOp": 992,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_AscendInc-18",
+            "Runs": 6088,
+            "NsPerOp": 392124,
+            "Mem": {
+              "BytesPerOp": 992,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_AscendDec-18",
+            "Runs": 7339,
+            "NsPerOp": 323029,
+            "Mem": {
+              "BytesPerOp": 992,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_AscendRange-18",
+            "Runs": 6048,
+            "NsPerOp": 387188,
+            "Mem": {
+              "BytesPerOp": 992,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_AscendWithDelSeries-18",
+            "Runs": 5926,
+            "NsPerOp": 394804,
+            "Mem": {
+              "BytesPerOp": 992,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_DescendRandom-18",
+            "Runs": 1736,
+            "NsPerOp": 1364870,
+            "Mem": {
+              "BytesPerOp": 992,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_DescendRangeWithDelSeries-18",
+            "Runs": 8120,
+            "NsPerOp": 291284,
+            "Mem": {
+              "BytesPerOp": 992,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_UnorderedWalkRandom-18",
+            "Runs": 20450,
+            "NsPerOp": 115880,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_UnorderedWalkWithDelSeries-18",
+            "Runs": 21061,
+            "NsPerOp": 110035,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_SearchGTOEInDelSeries-18",
+            "Runs": 45245846,
+            "NsPerOp": 51.99,
+            "Mem": {
+              "BytesPerOp": 88,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_AscendRangeAcrossDelSeries-18",
+            "Runs": 22775241,
+            "NsPerOp": 105,
+            "Mem": {
+              "BytesPerOp": 88,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_AscendAcrossDelSeries-18",
+            "Runs": 16440,
+            "NsPerOp": 145249,
+            "Mem": {
+              "BytesPerOp": 88,
+              "AllocsPerOp": 2,
+              "MBPerSec": 0
+            }
+          },
+          {
+            "Name": "BenchmarkLongQA_UnorderedWalkAcrossDelSeries-18",
+            "Runs": 34573,
+            "NsPerOp": 70055,
+            "Mem": {
+              "BytesPerOp": 0,
+              "AllocsPerOp": 0,
+              "MBPerSec": 0
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
     "Date": 1798636400,
     "Tags": [
       "cpu: Apple M5 Max"

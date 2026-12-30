@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-const testAllocsSize = 11 // 4 segments to fit;
+const testAllocsSize = 11 // 5 segments to fit: 1, 2, 3, 5, 8;
 
 func TestBWArr_SizeOfEmpty(t *testing.T) {
 	tests := []struct {
@@ -16,25 +16,25 @@ func TestBWArr_SizeOfEmpty(t *testing.T) {
 		expectedSize int
 	}{
 		// Count words (8 bytes):
-		// whiteSegments 3, total 1, deletedTotal 1, cmp 1, maxSegmentRankToKeep 1 --> 7;
-		// 7 * 8 = 56 bytes;
+		// whiteSegments 3, activeMask 1, total 1, deletedTotal 1, cmp 1, maxSegmentRankToKeep 1 --> 8;
+		// 8 * 8 = 64 bytes;
 		{
 			name:         "Empty",
 			bwarr:        &BWArr[int64]{},
-			expectedSize: 56,
+			expectedSize: 64,
 		},
 		{
 			name:         "New(0)",
 			bwarr:        New[int64](int64Cmp, 0),
-			expectedSize: 56,
+			expectedSize: 64,
 		},
 		{
-			// BWArr 56 + 4 segments * 40 (elements slice 24, bitset pointer 8, deletedNum 8) = 216;
-			// elements (1+2+4+8) * 8 = 120; per segment a bitset struct 48, a layers slice backing
-			// with capacity 4 * 24 = 96, and one 8-byte word: 4 * 152 = 608; total 944.
+			// BWArr 64 + 5 segments * 40 (elements slice 24, bitset pointer 8, deletedNum 8) = 264;
+			// elements (1+2+3+5+8) * 8 = 152; per segment a bitset struct 48, a layers slice backing
+			// with capacity 4 * 24 = 96, and one 8-byte word: 5 * 152 = 760; total 1176.
 			name:         "New(testAllocsSize)",
 			bwarr:        New[int64](int64Cmp, testAllocsSize),
-			expectedSize: 944,
+			expectedSize: 1176,
 		},
 	}
 
@@ -48,9 +48,9 @@ func TestBWArr_SizeOfEmpty(t *testing.T) {
 
 func TestBWArr_Allocs_New(t *testing.T) {
 	// Slice of segments - 1, BWArr struct - 1 --> 2;
-	// 4 segments, each: elements slice (1) + LayeredBitSet struct (1) + layers slice (1) + layer backing (1) --> 16;
-	// Total: 2 + 16 = 18;
-	const expectedAllocs = 18
+	// 5 segments, each: elements slice (1) + LayeredBitSet struct (1) + layers slice (1) + layer backing (1) --> 20;
+	// Total: 2 + 20 = 22;
+	const expectedAllocs = 22
 
 	allocs := testing.AllocsPerRun(100, func() {
 		bwarr := New[int64](int64Cmp, testAllocsSize)
@@ -262,7 +262,8 @@ func TestBWArr_Allocs_Clone(t *testing.T) {
 		c.Len() // Use the clone to prevent compiler optimizations
 	})
 
-	assert.Equal(t, 14.0, allocs, "Expected 14 memory allocations during Clone") // nolint:testifylint
+	// 11 elements are 2 active segments (8 + 3), 4 allocations each, plus the struct and the slice of segments.
+	assert.Equal(t, 10.0, allocs, "Expected 10 memory allocations during Clone") // nolint:testifylint
 }
 
 func TestBWArr_Allocs_Len(t *testing.T) {

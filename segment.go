@@ -1,8 +1,37 @@
 package bwarr
 
 import (
-	"math/bits"
+	"math"
 )
+
+// maxRanks is the number of segment ranks: one bit of BWArr.activeMask for each rank.
+const maxRanks = 64
+
+// segmentSizes holds the segment size for every rank: Fibonacci numbers 1, 2, 3, 5, 8, ...
+// Each size is the sum of the two previous ones, so two full neighbour segments (ranks r and r+1)
+// fill the segment of rank r+2 exactly.
+var segmentSizes = makeSegmentSizes() //nolint:gochecknoglobals // Read-only lookup table.
+
+func makeSegmentSizes() [maxRanks]int {
+	var sizes [maxRanks]int
+	sizes[0], sizes[1] = 1, 2
+	for rank := 2; rank < maxRanks; rank++ {
+		// The sizes of the highest ranks do not fit into a 32-bit int. Such ranks can never be reached there,
+		// so their size is capped: the table must stay sorted for the lookups in it.
+		size := min(uint64(sizes[rank-1])+uint64(sizes[rank-2]), math.MaxInt) //nolint:gosec // Sizes are positive.
+		sizes[rank] = int(size)                                               //nolint:gosec // Capped by MaxInt.
+	}
+	return sizes
+}
+
+// ranksToFit returns the number of ranks whose segment size does not exceed elements.
+func ranksToFit(elements uint64) int {
+	rank := 0
+	for rank < maxRanks && uint64(segmentSizes[rank]) <= elements { //nolint:gosec // Sizes are positive.
+		rank++
+	}
+	return rank
+}
 
 type segment[T any] struct {
 	elements   []T            // Stores user's data.
@@ -19,7 +48,7 @@ func createSegments[T any](fromRank, toRank int) []segment[T] {
 }
 
 func makeSegment[T any](rank int) segment[T] {
-	l := 1 << rank
+	l := segmentSizes[rank]
 	return segment[T]{
 		elements:   make([]T, l),
 		deleted:    newLayeredBitSet(l),
@@ -28,6 +57,8 @@ func makeSegment[T any](rank int) segment[T] {
 }
 
 // Merge lowSeg and highSeg into highSeg using highSeg free space at the beginning.
+// The high block is highSeg.elements[highSegReadIdx:]: it always ends at the end of the segment,
+// and it needs len(lowSeg.elements) free slots in front of it. The blocks may differ in length.
 func mergeSegments[T any](lowSeg, highSeg *segment[T], cmp CmpFunc[T], highSegReadIdx int) {
 	if lowSeg.deletedNum == 0 && highSeg.deletedNum == 0 {
 		mergeSegmentsClean(lowSeg, highSeg, cmp, highSegReadIdx)
@@ -44,7 +75,7 @@ const disjointBlocksMinLen = 8
 func mergeSegmentsClean[T any](lowSeg, highSeg *segment[T], cmp CmpFunc[T], highSegReadIdx int) {
 	lowSegEnd := len(lowSeg.elements)
 	highSegWriteIdx := highSegReadIdx - lowSegEnd
-	highSegEnd := highSegReadIdx + lowSegEnd
+	highSegEnd := len(highSeg.elements)
 
 	// Sub-slice so the compiler can prove loop indices are in bounds (BCE).
 	highElems := highSeg.elements[:highSegEnd]
@@ -59,7 +90,7 @@ func mergeSegmentsClean[T any](lowSeg, highSeg *segment[T], cmp CmpFunc[T], high
 		}
 		if cmp(highElems[highSegEnd-1], lowElems[0]) <= 0 { // Every high element goes first, equal ones too.
 			copy(highElems[highSegWriteIdx:], highElems[highSegReadIdx:])
-			copy(highElems[highSegReadIdx:], lowElems)
+			copy(highElems[highSegEnd-lowSegEnd:], lowElems)
 			return
 		}
 	}
@@ -88,7 +119,7 @@ func mergeSegmentsClean[T any](lowSeg, highSeg *segment[T], cmp CmpFunc[T], high
 func mergeSegmentsDirty[T any](lowSeg, highSeg *segment[T], cmp CmpFunc[T], highSegReadIdx int, lowSegIsNewer bool) {
 	lowSegEnd := len(lowSeg.elements)
 	highSegWriteIdx := highSegReadIdx - lowSegEnd
-	highSegEnd := highSegReadIdx + lowSegEnd
+	highSegEnd := len(highSeg.elements)
 
 	// Sub-slice so the compiler can prove loop indices are in bounds (BCE).
 	highElems := highSeg.elements[:highSegEnd]
@@ -152,15 +183,16 @@ func (s *segment[T]) resetDeleted() {
 }
 
 // moveNonDeletedValuesToSegmentEnd moves all non-deleted values to the end of the segment, preserving their order.
-// It is used when a half of the elements in the segment deleted, as preparation for merging with lower segment.
+// It is used when the segment has reached its deleted-elements threshold, as preparation for merging with a lower
+// segment: the first seg.deletedNum slots become free space for the merge.
 func moveNonDeletedValuesToSegmentEnd[T any](seg *segment[T]) {
 	length := len(seg.elements)
-	halfLen := length >> 1
+	liveFrom := seg.deletedNum
 	// Write pointer >= read pointer always, so reads see original bits.
-	// Every position from length-1 down to halfLen is written exactly once (Unset).
+	// Every position from length-1 down to liveFrom is written exactly once (Unset).
 	writePointer := length - 1
 	readPointer := length - 1
-	for writePointer >= halfLen {
+	for writePointer >= liveFrom {
 		if !seg.deleted.Get(readPointer) {
 			seg.elements[writePointer] = seg.elements[readPointer]
 			seg.deleted.Unset(writePointer)
@@ -168,7 +200,6 @@ func moveNonDeletedValuesToSegmentEnd[T any](seg *segment[T]) {
 		}
 		readPointer--
 	}
-	seg.deletedNum = halfLen
 }
 
 func setOrUnset(bs *layeredBitSet, idx int, value bool) {
@@ -178,14 +209,6 @@ func setOrUnset(bs *layeredBitSet, idx int, value bool) {
 		bs.Unset(idx)
 	}
 }
-
-// midpointSkewShift moves the split point of the binary searches below the centre of the range:
-// the range is split as 7/16 : 9/16 instead of 1/2 : 1/2.
-// A segment holds a power of two of elements. With exact halves the first probes of every search
-// (1/2, 1/4, 3/4, ...) sit at addresses that differ by large powers of two, so they compete for the same
-// cache sets and miss the cache on almost every search. Off-centre probes do not line up.
-// Measured on a sorted slice of 2^22 int64: 273 ns -> 157 ns per search for about 1% more comparisons.
-const midpointSkewShift = 3
 
 // returns index of the rightmost element equal to val that is not deleted.
 func (s *segment[T]) findRightmostNotDeleted(cmp CmpFunc[T], val T) int {
@@ -212,8 +235,7 @@ func (s *segment[T]) findRightmostNotDeleted(cmp CmpFunc[T], val T) int {
 	}
 	// The search could skip the last live element, but e = maxNonDel costs 1-2% on random keys (measured).
 	for b < e {
-		half := (e - b) >> 1
-		m := b + half - half>>midpointSkewShift
+		m := (b + e) >> 1
 		cmpRes = cmp(val, elems[m])
 		switch {
 		case cmpRes < 0:
@@ -275,8 +297,7 @@ func (s *segment[T]) findGTOE(cmp CmpFunc[T], val T) int {
 	b := s.minNonDeletedIndex()
 	e := len(elems)
 	for b < e {
-		half := (e - b) >> 1
-		m := b + half - half>>midpointSkewShift
+		m := (b + e) >> 1
 		cmpRes := cmp(val, elems[m])
 		if cmpRes <= 0 {
 			e = m
@@ -300,8 +321,7 @@ func (s *segment[T]) findLess(cmp CmpFunc[T], val T) int {
 	elems := s.elements[:maxNonDel+1]
 	b, e := s.minNonDeletedIndex()-1, maxNonDel
 	for b < e {
-		half := (e - b) >> 1
-		m := b + half + 1 - half>>midpointSkewShift
+		m := (b+e)>>1 + 1
 		cmpRes := cmp(val, elems[m])
 		if cmpRes > 0 {
 			b = m
@@ -354,9 +374,5 @@ func calculateWhiteSegmentsQuantity(capacity int) int {
 	if capacity < 0 {
 		panic("negative capacity")
 	}
-	return bits.Len(uint(capacity)) // Rank of the highest segment needed for `capacity` elements, plus one.
-}
-
-func rightmostTrueBitPosition(x int) int {
-	return bits.TrailingZeros64(uint64(x)) //nolint: gosec // x is always non-negative, so it is safe to convert it to uint64.
+	return ranksToFit(uint64(capacity)) // Rank of the highest segment needed for `capacity` elements, plus one.
 }

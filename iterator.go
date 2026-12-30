@@ -1,6 +1,7 @@
 package bwarr
 
 import (
+	"math/bits"
 	"slices"
 )
 
@@ -25,23 +26,28 @@ type segmentIterator[T any] struct {
 // iteration order (for descending iterators first >= last), or ok=false when the
 // segment has nothing to iterate. Segment iterators are sorted by their first element.
 func newIterator[T any](bwa *BWArr[T], desc bool, bounds func(s *segment[T]) (first, last int, ok bool)) iterator[T] {
+	// Only active segments get an iterator. No two neighbour ranks are active together, so this is at most
+	// half of the allocated ranks.
+	active := bits.OnesCount64(bwa.activeMask)
 	iter := iterator[T]{
-		segIters: make([]*segmentIterator[T], 0, len(bwa.whiteSegments)),
+		segIters: make([]*segmentIterator[T], 0, active),
 		cmp:      bwa.cmp,
 	}
 
-	si := make([]segmentIterator[T], len(bwa.whiteSegments))
+	si := make([]segmentIterator[T], active)
+	used := 0
 	for i := range bwa.activeSegments {
 		first, last, ok := bounds(&bwa.whiteSegments[i])
 		if !ok {
 			continue
 		}
-		si[i] = segmentIterator[T]{
+		si[used] = segmentIterator[T]{
 			index: first, seg: bwa.whiteSegments[i], end: last,
 			word: bwa.whiteSegments[i].deleted.layers[0][first>>wordShift],
 			mask: 1 << (first & wordMask),
 		}
-		iter.segIters = append(iter.segIters, &si[i])
+		iter.segIters = append(iter.segIters, &si[used])
+		used++
 	}
 
 	slices.SortFunc(iter.segIters, func(s1, s2 *segmentIterator[T]) int {

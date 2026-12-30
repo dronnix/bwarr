@@ -2,13 +2,14 @@
 // data structure with O(log N) memory allocations and O(log N) amortized complexity for
 // insert, delete, and search operations. Can store equal elements and maintains stable ordering.
 // See data structure details at: https://arxiv.org/abs/2004.09051
+// Unlike the paper, this implementation uses Fibonacci numbers as segment sizes instead of powers of two.
 package bwarr
 
 import (
 	"math/bits"
 )
 
-const defaultMaxSegmentRank = 2
+const defaultElementsKeepAllocated = 4
 
 // BWArr is a Black-White Array, a fast, ordered data structure with O(log N) memory allocations
 // and O(log N) amortized complexity for insert, delete, and search operations. Can store equal
@@ -20,12 +21,16 @@ type BWArr[T any] struct {
 	// 2. If equal elements are in different segments, older is placed in the higher-rank segment.
 	// 3. If segment contains equal deleted and non-deleted elements, deleted are placed after non-deleted (greater index).
 
+	// Segment layout: the segment of rank r holds segmentSizes[r] elements (Fibonacci numbers 1, 2, 3, 5, 8, ...).
+	// Two neighbour ranks are never active together: as soon as both are full they are merged into the next rank.
+	// So the active ranks are the Zeckendorf representation of total.
+
 	whiteSegments        []segment[T]
-	total                int // Total number of elements in the array, including deleted ones.
-	deletedTotal         int // Number of lazily-deleted elements among the active segments (subset of total).
+	activeMask           uint64 // Bit r is set iff the segment of rank r holds data.
+	total                int    // Total number of elements in the array, including deleted ones.
+	deletedTotal         int    // Number of lazily-deleted elements among the active segments (subset of total).
 	cmp                  CmpFunc[T]
 	maxSegmentRankToKeep int // Always keep segments with rank <= maxSegmentRankToKeep
-	// If maxSegmentRankToKeep is 10 the structure will never shrink below 2047 elements.
 }
 
 // CmpFunc is a comparison function that defines the ordering of elements.
@@ -45,20 +50,21 @@ type IteratorFunc[T any] func(item T) bool
 // number of elements to optimize initial memory allocation. Use 0 if the
 // capacity is unknown.
 func New[T any](cmp CmpFunc[T], capacity int) *BWArr[T] {
-	return NewWithOptions[T](cmp, capacity, Options{ElementsKeepAllocated: 1 << defaultMaxSegmentRank})
+	return NewWithOptions[T](cmp, capacity, Options{ElementsKeepAllocated: defaultElementsKeepAllocated})
 }
 
 type Options struct {
 	// Number of elements to keep allocated in segments after deletion to prevent allocations on smaller sizes.
-	// Rounded down to a power of two: for example, if set to 10, segments of up to 8 elements stay allocated.
+	// Rounded down to a segment size (a Fibonacci number): for example, if set to 10, segments of up to
+	// 8 elements stay allocated.
 	ElementsKeepAllocated uint64
 }
 
 // NewWithOptions creates a new empty BWArr with the given comparison function CmpFunc, capacity hint, and Options.
 // See Options struct for details on available options.
 func NewWithOptions[T any](cmp CmpFunc[T], capacity int, options Options) *BWArr[T] {
-	maxSegmentRankToKeep := bits.Len64(options.ElementsKeepAllocated) - 1 //nolint: gosec
-	bwa := &BWArr[T]{cmp: cmp, total: 0, maxSegmentRankToKeep: maxSegmentRankToKeep}
+	maxSegmentRankToKeep := ranksToFit(options.ElementsKeepAllocated) - 1
+	bwa := &BWArr[T]{cmp: cmp, total: 0, activeMask: 0, maxSegmentRankToKeep: maxSegmentRankToKeep}
 
 	wSegNum := calculateWhiteSegmentsQuantity(capacity)
 	if wSegNum > 0 {
@@ -74,12 +80,16 @@ func NewWithOptions[T any](cmp CmpFunc[T], capacity int, options Options) *BWArr
 // Duplicate elements are allowed. If multiple equal elements exist, they
 // maintain stable ordering based on insertion order.
 func (bwa *BWArr[T]) Insert(element T) {
-	// bwa.total + 1 - the new total number of elements after insertion, including the new element.
-	// & -(bwa.total + 1)  bit trick to get  the lowest set bit - segment that will become active after insertion.
-	destSegSize := (bwa.total + 1) & -(bwa.total + 1)
-	destSegRank := rightmostTrueBitPosition(destSegSize)
+	// The new element is a full block of one element. It is merged with its active neighbour, the result is
+	// merged with the next active neighbour, and so on. Two neighbour ranks are never active together, so
+	// this chain takes every second rank: 0, 2, 4, ... if rank 0 is active, 1, 3, 5, ... otherwise. It stops
+	// at the first inactive rank, and the destination is the rank right above the last chain segment.
+	// mask | mask<<1 | 1 turns the chain into a run of set bits from bit 0 to the destination rank.
+	mask := bwa.activeMask
+	destSegRank := bits.TrailingZeros64(^(mask | mask<<1 | 1)) - 1
 	bwa.ensureSeg(destSegRank)
 	destSeg := &bwa.whiteSegments[destSegRank]
+	destSegSize := len(destSeg.elements)
 
 	// Segments deactivate without cleanup, so a reused segment may carry stale deleted state - drop it.
 	if destSeg.deletedNum != 0 {
@@ -90,10 +100,13 @@ func (bwa *BWArr[T]) Insert(element T) {
 	destSeg.elements[destSegSize-1] = element
 
 	destReadPtr := destSegSize - 1
-	for segmentNumber := range destSegRank {
-		mergeSegments(&bwa.whiteSegments[segmentNumber], destSeg, bwa.cmp, destReadPtr)
-		destReadPtr -= 1 << segmentNumber
+	for rank := int(^mask & 1); rank < destSegRank; rank += 2 { //nolint:gosec // The value is 0 or 1.
+		lowSeg := &bwa.whiteSegments[rank]
+		mergeSegments(lowSeg, destSeg, bwa.cmp, destReadPtr)
+		destReadPtr -= len(lowSeg.elements)
 	}
+	// Every active rank below the destination was in the chain.
+	bwa.activeMask = mask&^(1<<destSegRank-1) | 1<<destSegRank
 	bwa.total++
 }
 
@@ -141,8 +154,8 @@ func (bwa *BWArr[T]) Get(element T) (res T, found bool) {
 // O(log N) amortized time complexity.
 //
 // When multiple equal elements exist, the first inserted element (FIFO order)
-// is deleted. Elements are marked as deleted using lazy deletion, and segments
-// are consolidated when their occupancy falls below 50%.
+// is deleted. Elements are marked as deleted using lazy deletion, and a segment
+// is consolidated when its live elements fit into the previous segment size.
 func (bwa *BWArr[T]) Delete(element T) (deleted T, found bool) {
 	segNum, index := bwa.search(element)
 	if segNum < 0 {
@@ -218,6 +231,7 @@ func (bwa *BWArr[T]) Min() (minElem T, found bool) {
 // for reuse, which is more efficient if the BWArr will be repopulated.
 func (bwa *BWArr[T]) Clear(dropSegments bool) {
 	bwa.total = 0
+	bwa.activeMask = 0
 	bwa.deletedTotal = 0
 	if dropSegments {
 		bwa.whiteSegments = nil
@@ -230,6 +244,7 @@ func (bwa *BWArr[T]) Clear(dropSegments bool) {
 func (bwa *BWArr[T]) Clone() *BWArr[T] {
 	newBWA := &BWArr[T]{
 		whiteSegments:        make([]segment[T], len(bwa.whiteSegments)),
+		activeMask:           bwa.activeMask,
 		total:                bwa.total,
 		deletedTotal:         bwa.deletedTotal,
 		cmp:                  bwa.cmp,
@@ -358,33 +373,40 @@ func (bwa *BWArr[T]) del(segNum, index int) (deleted T) {
 	seg.deletedNum++
 	bwa.deletedTotal++
 
-	segmentCapacity := 1 << segNum
-	halfSegmentCapacity := segmentCapacity >> 1
-	if seg.deletedNum < halfSegmentCapacity {
-		return deleted
-	}
-	if segNum == 0 {
+	if segNum == 0 { // The only element of the segment is deleted - the segment is not active anymore.
+		bwa.activeMask &^= 1
 		bwa.total--
 		bwa.deletedTotal--
-		seg.deletedNum = 0
-		seg.deleted.Reset()
+		seg.resetDeleted()
 		return deleted
 	}
-	if !bwa.active(segNum - 1) { // Lower neighbor is free - demote into it; otherwise merge with it.
-		bwa.ensureSeg(segNum - 1)
-		demoteSegment(seg, &bwa.whiteSegments[segNum-1])
-		if bwa.maxRank() == segNum && segNum > bwa.maxSegmentRankToKeep {
-			bwa.whiteSegments[segNum] = segment[T]{} //nolint:exhaustruct
-		}
-	} else {
+	// Consolidate when the live elements fit into the segment of the previous rank.
+	threshold := segmentSizes[segNum] - segmentSizes[segNum-1]
+	if seg.deletedNum < threshold {
+		return deleted
+	}
+	demoteRank := segNum - 1
+	mergeRank := demoteRank - 1 // Does not exist for the segment of rank 1.
+	if mergeRank >= 0 && bwa.active(mergeRank) {
+		// Demoting next to an active rank would make two full neighbours, which merge back into this rank.
+		// Do it in one step: the live elements and the segment two ranks below fill this segment exactly.
+		lowSeg := &bwa.whiteSegments[mergeRank]
 		moveNonDeletedValuesToSegmentEnd(seg)
 		// The lower-rank segment holds the newer elements (FIFO invariant), so lowSegIsNewer=true.
-		mergeSegmentsDirty(&bwa.whiteSegments[segNum-1], seg, bwa.cmp, halfSegmentCapacity, true)
-		seg.deletedNum = bwa.whiteSegments[segNum-1].deletedNum
+		mergeSegmentsDirty(lowSeg, seg, bwa.cmp, threshold, true)
+		seg.deletedNum = lowSeg.deletedNum
+		bwa.activeMask &^= 1 << mergeRank
+	} else { // The previous rank is always free: it is a neighbour of this active segment.
+		bwa.ensureSeg(demoteRank)
+		demoteSegment(seg, &bwa.whiteSegments[demoteRank])
+		bwa.activeMask = bwa.activeMask&^(1<<segNum) | 1<<demoteRank
+		if bwa.maxRank() < segNum && segNum > bwa.maxSegmentRankToKeep {
+			bwa.whiteSegments[segNum] = segment[T]{} //nolint:exhaustruct
+		}
 	}
-	// Both consolidation paths remove exactly half a segment's worth of deleted elements from the accounting.
-	bwa.total -= halfSegmentCapacity
-	bwa.deletedTotal -= halfSegmentCapacity
+	// Both consolidation paths remove exactly threshold deleted elements from the accounting.
+	bwa.total -= threshold
+	bwa.deletedTotal -= threshold
 	return deleted
 }
 
@@ -440,20 +462,18 @@ func (bwa *BWArr[T]) ensureSeg(rank int) {
 	}
 }
 
-// active reports whether the segment of the given rank currently holds data:
-// rank r is active iff bit r of total is set (the paper's active(i) predicate).
+// active reports whether the segment of the given rank currently holds data (the paper's active(i) predicate).
 func (bwa *BWArr[T]) active(rank int) bool {
-	return bwa.total&(1<<rank) != 0
+	return bwa.activeMask&(1<<rank) != 0
 }
 
 // activeSegments yields the ranks of the segments that currently hold data, from the lowest rank
-// (the newest elements) to the highest (the oldest). Rank r is active iff bit r of total is set, so
-// the ranks to visit are the set bits of the element count: the walk takes one step per segment that
-// holds data, not one per allocated segment.
+// (the newest elements) to the highest (the oldest). The ranks to visit are the set bits of activeMask:
+// the walk takes one step per segment that holds data, not one per allocated segment.
 //
 //	for rank := range bwa.activeSegments { ... }
 func (bwa *BWArr[T]) activeSegments(yield func(rank int) bool) {
-	for m := uint64(bwa.total); m != 0; m &= m - 1 { //nolint: gosec // total is always non-negative.
+	for m := bwa.activeMask; m != 0; m &= m - 1 {
 		if !yield(bits.TrailingZeros64(m)) {
 			return
 		}
@@ -463,7 +483,7 @@ func (bwa *BWArr[T]) activeSegments(yield func(rank int) bool) {
 // activeSegmentsDesc is activeSegments in the opposite direction: highest rank, holding the oldest
 // elements, first.
 func (bwa *BWArr[T]) activeSegmentsDesc(yield func(rank int) bool) {
-	for m := uint64(bwa.total); m != 0; { //nolint: gosec // total is always non-negative.
+	for m := bwa.activeMask; m != 0; {
 		rank := bits.Len64(m) - 1
 		m &= 1<<rank - 1 // Visited: only the lower ranks are left.
 		if !yield(rank) {
@@ -473,5 +493,5 @@ func (bwa *BWArr[T]) activeSegmentsDesc(yield func(rank int) bool) {
 }
 
 func (bwa *BWArr[T]) maxRank() int {
-	return bits.Len64(uint64(bwa.total)) - 1 //nolint: gosec // x is always non-negative, so it is safe to convert it to uint64.
+	return bits.Len64(bwa.activeMask) - 1
 }

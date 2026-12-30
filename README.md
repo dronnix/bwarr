@@ -43,6 +43,12 @@ The Black-White Array (aka BWArr) is a fast, ordered data structure based on arr
 The idea of Black-White Array was invented and published by professor [Z. George Mou](https://www.cs.brandeis.edu/~mou/) in [Black-White Array: A New Data Structure for
 Dynamic Data Sets](https://arxiv.org/abs/2004.09051). This repository contains the first public implementation.
 
+The implementation differs from the paper in one point: the sizes of the segments are Fibonacci numbers
+(1, 2, 3, 5, 8, 13, ...) instead of powers of two. Two neighbour segments are merged into the next one as soon
+as both are full, so two neighbour segments never hold data at the same time. The elements are spread over fewer
+segments this way: about 20% fewer on average and about 28% fewer in the worst case ($0.72\log_2 N$ instead of
+$\log_2 N$). Fewer segments make lookups of missing keys, `Min()`/`Max()` and ordered iteration faster.
+
 ![Professor Z. George Mou](https://www.cs.brandeis.edu/~mou/mou.gif)
 
 ### Key features:
@@ -56,9 +62,10 @@ Dynamic Data Sets](https://arxiv.org/abs/2004.09051). This repository contains t
 
 ### Tradeoffs
 - One per $N$ insert operations complexity falls down to $O(N)$, though amortized remains $O(\log N)$. For real-time systems, it may introduce latency spikes for collections with millions of elements. Could be mitigated by async/background inserts.
-- For a small number of elements `Search()/Delete()` operations may take $O((\log N)^2)$. 50% of elements take $O(\log N)$ time, 75%  - $O(2\log N)$, 87.5% - $O(3\log N)$, etc.
+- For a small number of elements `Search()/Delete()` operations may take $O((\log N)^2)$. At least 62% of elements take $O(\log N)$ time, 85% - $O(2\log N)$, 94% - $O(3\log N)$, etc.
 - `Min()` takes $O((\log N)^2)$ time in the worst case, using binary search for the oldest equal minimum within each segment rather than scanning duplicates. `Max()` takes $O(\log N)$ time using cached last-live indexes.
 - When deleting long series of elements, iteration step can take $O(N/4)$. Amortized complexity for iteration over the whole collection remains $O(\log N)$ per element.
+- Segments that hold no data at the moment stay allocated for reuse - this is what keeps the number of allocations logarithmic. While the collection grows, it holds about 2 element slots per stored element on average (between 1.6 and 2.6). `Compact()` releases the unused segments.
 
 ### Use-case
 In-memory collections with read-write ratio 1:1 < r:w < 10:1. BWArr is optimized for heavy insertions and deletions (with low allocations and fragmentation), while still providing fast search and iteration.

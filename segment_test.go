@@ -1,7 +1,6 @@
 package bwarr
 
 import (
-	"math/bits"
 	"math/rand"
 	"slices"
 	"testing"
@@ -59,15 +58,15 @@ func Test_calculateWhiteSegmentsQuantity(t *testing.T) {
 			wantPanic: false,
 		},
 		{
-			name:      "power of two capacity",
+			name:      "capacity equal to a segment size",
 			capacity:  8,
-			want:      4,
+			want:      5, // 1, 2, 3, 5, 8
 			wantPanic: false,
 		},
 		{
 			name:      "border capacity",
-			capacity:  31,
-			want:      5,
+			capacity:  33,
+			want:      7, // 1, 2, 3, 5, 8, 13, 21; the next size is 34
 			wantPanic: false,
 		},
 		{
@@ -134,21 +133,28 @@ func Test_mergeSegments(t *testing.T) {
 			result:   &segment[int64]{elements: make([]int64, 4), deleted: newLayeredBitSet(4)},
 			expected: segment[int64]{elements: []int64{23, 23, 42, 42}, deleted: boolsToLayeredBitSet([]bool{false, true, false, true}), deletedNum: 2},
 		},
+		{
+			name:     "blocks of different length",
+			seg1:     segment[int64]{elements: []int64{19, 41}, deleted: boolsToLayeredBitSet([]bool{true, false}), deletedNum: 1},
+			seg2:     segment[int64]{elements: []int64{17, 23, 42}, deleted: boolsToLayeredBitSet([]bool{false, true, false}), deletedNum: 1},
+			result:   &segment[int64]{elements: make([]int64, 5), deleted: newLayeredBitSet(5)},
+			expected: segment[int64]{elements: []int64{17, 19, 23, 41, 42}, deleted: boolsToLayeredBitSet([]bool{false, true, true, false, false}), deletedNum: 2},
+		},
 	}
 	for _, tt := range tests { //nolint:paralleltest
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			// Copy seg2 into the second half of result
-			seg2Len := len(tt.seg2.elements)
-			copy(tt.result.elements[seg2Len:], tt.seg2.elements)
-			for i := range seg2Len {
+			// Copy seg2 to the end of result: seg1 goes into the free space in front of it.
+			readIdx := len(tt.seg1.elements)
+			copy(tt.result.elements[readIdx:], tt.seg2.elements)
+			for i := range tt.seg2.elements {
 				if tt.seg2.deleted.Get(i) {
-					tt.result.deleted.Set(seg2Len + i)
+					tt.result.deleted.Set(readIdx + i)
 				}
 			}
 			tt.result.deletedNum = tt.seg2.deletedNum
-			// Merge seg1 into result starting at position seg2Len
-			mergeSegments(&tt.seg1, tt.result, int64Cmp, seg2Len)
+			// Merge seg1 into result, where the block of seg2 starts at readIdx
+			mergeSegments(&tt.seg1, tt.result, int64Cmp, readIdx)
 			segmentsEqual(t, tt.expected, *tt.result)
 		})
 	}
@@ -186,14 +192,23 @@ func Test_mergeSegmentsClean_MatchesPlainMerge(t *testing.T) {
 		return block
 	}
 
-	for _, layout := range layouts {
-		for blockLen := 1; blockLen <= 4*disjointBlocksMinLen; blockLen *= 2 {
-			low := sortedBlock(blockLen, layout.lowMin, layout.lowMax)
-			high := sortedBlock(blockLen, layout.highMin, layout.highMax)
+	// Block lengths: neighbour segment sizes in both orders (the blocks of an insert chain and of a delete
+	// consolidation) and equal lengths.
+	type blockLens struct{ low, high int }
+	var lens []blockLens
+	for rank := 1; segmentSizes[rank] <= 4*disjointBlocksMinLen; rank++ {
+		small, big := segmentSizes[rank-1], segmentSizes[rank]
+		lens = append(lens, blockLens{low: big, high: small}, blockLens{low: small, high: big}, blockLens{low: big, high: big})
+	}
 
-			want := make([]stabVal, 0, 2*blockLen) // Plain stable merge: the high element goes first on ties.
+	for _, layout := range layouts {
+		for _, bl := range lens {
+			low := sortedBlock(bl.low, layout.lowMin, layout.lowMax)
+			high := sortedBlock(bl.high, layout.highMin, layout.highMax)
+
+			want := make([]stabVal, 0, bl.low+bl.high) // Plain stable merge: the high element goes first on ties.
 			l, h := 0, 0
-			for l < blockLen && h < blockLen {
+			for l < bl.low && h < bl.high {
 				if stabValCmp(high[h], low[l]) <= 0 {
 					want = append(want, high[h])
 					h++
@@ -205,13 +220,15 @@ func Test_mergeSegmentsClean_MatchesPlainMerge(t *testing.T) {
 			want = append(append(want, high[h:]...), low[l:]...)
 
 			// The high block sits at the end of a larger segment, as it does during an insert.
-			lowSeg := segment[stabVal]{elements: low, deleted: newLayeredBitSet(blockLen), deletedNum: 0}
-			highSeg := makeSegment[stabVal](bits.Len(uint(4*blockLen)) - 1)
-			copy(highSeg.elements[3*blockLen:], high)
-			mergeSegmentsClean(&lowSeg, &highSeg, stabValCmp, 3*blockLen)
+			const freeSpace = 7
+			segLen := freeSpace + bl.low + bl.high
+			lowSeg := segment[stabVal]{elements: low, deleted: newLayeredBitSet(bl.low), deletedNum: 0}
+			highSeg := segment[stabVal]{elements: make([]stabVal, segLen), deleted: newLayeredBitSet(segLen), deletedNum: 0}
+			copy(highSeg.elements[freeSpace+bl.low:], high)
+			mergeSegmentsClean(&lowSeg, &highSeg, stabValCmp, freeSpace+bl.low)
 
-			require.Equalf(t, want, highSeg.elements[2*blockLen:], "%s, block length %d", layout.name, blockLen)
-			require.Equalf(t, make([]stabVal, 2*blockLen), highSeg.elements[:2*blockLen], "%s, block length %d: free space", layout.name, blockLen)
+			require.Equalf(t, want, highSeg.elements[freeSpace:], "%s, block lengths %+v", layout.name, bl)
+			require.Equalf(t, make([]stabVal, freeSpace), highSeg.elements[:freeSpace], "%s, block lengths %+v: free space", layout.name, bl)
 		}
 	}
 }
@@ -261,21 +278,28 @@ func Test_mergeSegmentsForDel(t *testing.T) {
 			result:   &segment[int64]{elements: make([]int64, 4), deleted: newLayeredBitSet(4)},
 			expected: segment[int64]{elements: []int64{23, 23, 42, 42}, deleted: boolsToLayeredBitSet([]bool{false, true, false, true}), deletedNum: 2},
 		},
+		{
+			name:     "blocks of different length",
+			seg1:     segment[int64]{elements: []int64{19, 41}, deleted: boolsToLayeredBitSet([]bool{true, false}), deletedNum: 1},
+			seg2:     segment[int64]{elements: []int64{17, 23, 42}, deleted: boolsToLayeredBitSet([]bool{false, true, false}), deletedNum: 1},
+			result:   &segment[int64]{elements: make([]int64, 5), deleted: newLayeredBitSet(5)},
+			expected: segment[int64]{elements: []int64{17, 19, 23, 41, 42}, deleted: boolsToLayeredBitSet([]bool{false, true, true, false, false}), deletedNum: 2},
+		},
 	}
 	for _, tt := range tests { //nolint:paralleltest
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			// Copy seg2 into the second half of result
-			seg2Len := len(tt.seg2.elements)
-			copy(tt.result.elements[seg2Len:], tt.seg2.elements)
-			for i := range seg2Len {
+			// Copy seg2 to the end of result: seg1 goes into the free space in front of it.
+			readIdx := len(tt.seg1.elements)
+			copy(tt.result.elements[readIdx:], tt.seg2.elements)
+			for i := range tt.seg2.elements {
 				if tt.seg2.deleted.Get(i) {
-					tt.result.deleted.Set(seg2Len + i)
+					tt.result.deleted.Set(readIdx + i)
 				}
 			}
 			tt.result.deletedNum = tt.seg2.deletedNum
-			// Merge seg1 into result starting at position seg2Len
-			mergeSegmentsDirty(&tt.seg1, tt.result, int64Cmp, seg2Len, true)
+			// Merge seg1 into result, where the block of seg2 starts at readIdx
+			mergeSegmentsDirty(&tt.seg1, tt.result, int64Cmp, readIdx, true)
 			segmentsEqual(t, tt.expected, *tt.result)
 		})
 	}
@@ -510,8 +534,7 @@ func Test_findRightmostNotDeleted_MatchesLinearScan(t *testing.T) {
 	}
 }
 
-// Compares findGTOE and findLess with a linear scan. The off-centre midpoint differs from the centre only
-// for ranges of 16 elements and more, so the segments are both smaller and much larger than that.
+// Compares findGTOE and findLess with a linear scan on segments from 1 to 200 elements.
 // The values to search for start below the minimum and end above the maximum of the segment.
 func Test_segment_findGTOEAndFindLess_MatchLinearScan(t *testing.T) {
 	t.Parallel()
@@ -951,7 +974,7 @@ func Test_segment_min_ComparisonCount(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			seg := makeSegment[int64](rank)
+			seg := segment[int64]{elements: make([]int64, size), deleted: newLayeredBitSet(size), deletedNum: 0}
 			for i := range seg.elements {
 				switch {
 				case i < tt.minBegin:

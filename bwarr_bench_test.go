@@ -7,9 +7,12 @@ import (
 	"testing"
 )
 
-// Less by 1 than segment size to provoke segment allocation
-// and to use as many segments as possible for non-modifying operations.
-const elemsOnStart = 4*1024*1024 - 1
+// Less by 1 than a segment size (3,524,578) to provoke segment allocation
+// and to use as many segments as possible for non-modifying operations: every second rank is active (16 segments).
+const elemsOnStart = 3_524_577
+
+// The size for the LongQA benchmarks: less by 1 than a segment size (121,393), 12 segments.
+const longElems = 121_392
 
 func BenchmarkQA_Insert(b *testing.B) {
 	benchmarkAppend(b, elemsOnStart, elemsOnStart)
@@ -120,8 +123,7 @@ func BenchmarkQA_Delete(b *testing.B) {
 }
 
 func BenchmarkQA_DeleteMin(b *testing.B) {
-	const elemsOnStart = 4 * 1024 * 1024
-	elems := elemsOnStart + b.N
+	elems := elemsOnStart + 1 + b.N // Start from a single full segment.
 	bwa := New(int64Cmp, elems)
 
 	for range elems {
@@ -136,8 +138,7 @@ func BenchmarkQA_DeleteMin(b *testing.B) {
 }
 
 func BenchmarkQA_DeleteMax(b *testing.B) {
-	const elemsOnStart = 4 * 1024 * 1024
-	elems := elemsOnStart + b.N
+	elems := elemsOnStart + 1 + b.N // Start from a single full segment.
 	bwa := New(int64Cmp, elems)
 
 	for range elems {
@@ -161,7 +162,7 @@ func BenchmarkQA_InsertInc(b *testing.B) {
 	}
 }
 
-// Any stored key: half of the lookups end in the highest segment, the rest go through lower ones.
+// Any stored key: most of the lookups end in the highest segment, the rest go through lower ones.
 func BenchmarkQA_HasFoundInc(b *testing.B) {
 	bwa := newIncBWArr()
 	preparedData := make([]int64, b.N)
@@ -232,7 +233,7 @@ func newIncBWArr() *BWArr[int64] {
 }
 
 func BenchmarkLongQA_InsertRandom(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	preparedData := make([]int64, elems)
 	for i := range elems {
 		preparedData[i] = rand.Int63()
@@ -251,7 +252,7 @@ func BenchmarkLongQA_InsertRandom(b *testing.B) {
 }
 
 func BenchmarkLongQA_AscendRandom(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	for range elems {
 		bwa.Insert(rand.Int63())
@@ -271,7 +272,7 @@ func BenchmarkLongQA_AscendRandom(b *testing.B) {
 }
 
 func BenchmarkLongQA_AscendInc(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	for i := range elems {
 		bwa.Insert(int64(i))
@@ -291,7 +292,7 @@ func BenchmarkLongQA_AscendInc(b *testing.B) {
 }
 
 func BenchmarkLongQA_AscendDec(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	for i := range elems {
 		bwa.Insert(int64(elems - i))
@@ -311,7 +312,7 @@ func BenchmarkLongQA_AscendDec(b *testing.B) {
 }
 
 func BenchmarkLongQA_AscendRange(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	const from, to = 1000, elems - 1000
 	for i := range elems {
@@ -332,7 +333,7 @@ func BenchmarkLongQA_AscendRange(b *testing.B) {
 }
 
 func BenchmarkLongQA_AscendWithDelSeries(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	const seriesLen = 301
 	toDel := make([]int64, 0, elems/seriesLen)
@@ -364,7 +365,7 @@ func BenchmarkLongQA_AscendWithDelSeries(b *testing.B) {
 }
 
 func BenchmarkLongQA_DescendRandom(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	for range elems {
 		bwa.Insert(rand.Int63())
@@ -384,7 +385,7 @@ func BenchmarkLongQA_DescendRandom(b *testing.B) {
 }
 
 func BenchmarkLongQA_DescendRangeWithDelSeries(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	const seriesLen = 301
 	toDel := make([]int64, 0, elems/seriesLen)
@@ -417,7 +418,7 @@ func BenchmarkLongQA_DescendRangeWithDelSeries(b *testing.B) {
 }
 
 func BenchmarkLongQA_UnorderedWalkRandom(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	for range elems {
 		bwa.Insert(rand.Int63())
@@ -437,7 +438,7 @@ func BenchmarkLongQA_UnorderedWalkRandom(b *testing.B) {
 }
 
 func BenchmarkLongQA_UnorderedWalkWithDelSeries(b *testing.B) {
-	const elems = 128*1024 - 1
+	const elems = longElems
 	bwa := New(int64Cmp, elems)
 	const seriesLen = 301
 	toDel := make([]int64, 0, elems/seriesLen)
@@ -468,18 +469,19 @@ func BenchmarkLongQA_UnorderedWalkWithDelSeries(b *testing.B) {
 	}
 }
 
-const mb = 1024 * 1024
+// The worst case of a single insert: the new element fills a whole segment, so every active segment
+// is merged into it. The sizes are the segment sizes closest to 1M, 4M and 16M.
 
 func BenchmarkAppendWorstCase1M(b *testing.B) {
-	benchmarkAppendWorstCase(b, mb)
+	benchmarkAppendWorstCase(b, 1_346_269)
 }
 
 func BenchmarkAppendWorstCase4M(b *testing.B) {
-	benchmarkAppendWorstCase(b, 4*mb)
+	benchmarkAppendWorstCase(b, 3_524_578)
 }
 
 func BenchmarkAppendWorstCase16M(b *testing.B) {
-	benchmarkAppendWorstCase(b, 16*mb)
+	benchmarkAppendWorstCase(b, 14_930_352)
 }
 
 func benchmarkAppendWorstCase(b *testing.B, size int) {
@@ -535,12 +537,15 @@ func benchmarkReplace(b *testing.B, elemsOnStart, capacity int) {
 }
 
 // --- Long deleted series worst cases ---
-// A single active segment (total is an exact power of two) carrying a contiguous
-// deleted series just under half the segment - the longest series that can exist.
+// A single active segment (total is exactly a segment size) carrying a contiguous deleted series
+// one element short of the consolidation threshold - the longest series that can exist.
 // Values are deleted in ascending order.
 
-const delSeriesElems = 128 * 1024
-const delSeriesHalf = delSeriesElems / 2
+const delSeriesElems = 121_393 // One full segment.
+
+// The segment is consolidated when its live elements fit into the previous segment size (75,025),
+// that is at 46,368 deleted elements.
+const delSeriesMax = delSeriesElems - 75_025 - 1
 
 func buildSingleSegmentWithDelSeries(b *testing.B, delFrom, delTo int64) *BWArr[int64] {
 	bwa := New(int64Cmp, delSeriesElems)
@@ -552,6 +557,13 @@ func buildSingleSegmentWithDelSeries(b *testing.B, delFrom, delTo int64) *BWArr[
 			b.Fatalf("setup: value %d not found", v)
 		}
 	}
+	segments := 0
+	for range bwa.activeSegments {
+		segments++
+	}
+	if segments != 1 || bwa.deletedTotal != int(delTo-delFrom) {
+		b.Fatalf("setup: %d segments with %d deleted elements, want 1 segment with %d", segments, bwa.deletedTotal, delTo-delFrom)
+	}
 	return bwa
 }
 
@@ -560,20 +572,21 @@ func buildSingleSegmentWithDelSeries(b *testing.B, delFrom, delTo int64) *BWArr[
 // (The series stops one short of the top: on main, a fully-deleted tail makes
 // findGTOE return len(elements) and AscendGreaterOrEqual panics - see notes.)
 func BenchmarkLongQA_SearchGTOEInDelSeries(b *testing.B) {
-	bwa := buildSingleSegmentWithDelSeries(b, delSeriesHalf+1, delSeriesElems-1)
+	const delFrom = delSeriesElems - 1 - delSeriesMax
+	bwa := buildSingleSegmentWithDelSeries(b, delFrom, delSeriesElems-1)
 	iter := func(int64) bool { return false }
 
 	b.ResetTimer()
 	b.ReportAllocs()
 	for range b.N {
-		bwa.AscendGreaterOrEqual(delSeriesHalf+2, iter)
+		bwa.AscendGreaterOrEqual(delFrom+1, iter)
 	}
 }
 
 // Short range scan that crosses a maximal deleted series in the middle of the segment.
 func BenchmarkLongQA_AscendRangeAcrossDelSeries(b *testing.B) {
 	const runFrom = delSeriesElems / 4
-	const runTo = runFrom + delSeriesHalf - 1
+	const runTo = runFrom + delSeriesMax
 	bwa := buildSingleSegmentWithDelSeries(b, runFrom, runTo)
 	s := int64(0)
 	iter := func(v int64) bool { s += v; return true }
@@ -588,7 +601,7 @@ func BenchmarkLongQA_AscendRangeAcrossDelSeries(b *testing.B) {
 // Full ordered sweep crossing a maximal deleted series in the middle of the segment.
 func BenchmarkLongQA_AscendAcrossDelSeries(b *testing.B) {
 	const runFrom = delSeriesElems / 4
-	bwa := buildSingleSegmentWithDelSeries(b, runFrom, runFrom+delSeriesHalf-1)
+	bwa := buildSingleSegmentWithDelSeries(b, runFrom, runFrom+delSeriesMax)
 	s := int64(0)
 	iter := func(v int64) bool { s += v; return true }
 
@@ -602,7 +615,7 @@ func BenchmarkLongQA_AscendAcrossDelSeries(b *testing.B) {
 // Unordered sweep over a segment whose middle is a maximal deleted series.
 func BenchmarkLongQA_UnorderedWalkAcrossDelSeries(b *testing.B) {
 	const runFrom = delSeriesElems / 4
-	bwa := buildSingleSegmentWithDelSeries(b, runFrom, runFrom+delSeriesHalf-1)
+	bwa := buildSingleSegmentWithDelSeries(b, runFrom, runFrom+delSeriesMax)
 	s := int64(0)
 	iter := func(v int64) bool { s += v; return true }
 
