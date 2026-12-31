@@ -34,19 +34,38 @@ func TestBWArr_Insert(t *testing.T) {
 			name:         "add to empty",
 			bwaBefore:    New(int64Cmp, 0),
 			addedElement: 23,
-			bwaAfter:     makeInt64BWAFromWhite([][]int64{{23}, {0, 0}}, 1),
+			bwaAfter:     makeInt64BWAFromWhite([][]int64{{23}}, 1),
 		},
 		{
-			name:         "add having one element",
+			name:         "merge with the segment of 1 into the segment of 2",
 			bwaBefore:    makeInt64BWAFromWhite([][]int64{{23}, {0, 0}}, 1),
 			addedElement: 42,
 			bwaAfter:     makeInt64BWAFromWhite([][]int64{{0}, {23, 42}}, 2),
 		},
 		{
-			name:         "add to full",
-			bwaBefore:    makeInt64BWAFromWhite([][]int64{{31}, {23, 42}}, 3),
+			name:         "merge with the segment of 2 into the segment of 3",
+			bwaBefore:    makeInt64BWAFromWhite([][]int64{{0}, {23, 42}}, 2),
+			addedElement: 31,
+			bwaAfter:     makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {23, 31, 42}}, 3),
+		},
+		{
+			name:         "no merge: the segment of 3 is not a neighbour of the segment of 1",
+			bwaBefore:    makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {23, 31, 42}}, 3),
 			addedElement: 37,
-			bwaAfter:     makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {23, 31, 37, 42}}, 4),
+			bwaAfter:     makeInt64BWAFromWhite([][]int64{{37}, {0, 0}, {23, 31, 42}}, 4),
+		},
+		{
+			name:         "chain: merge with the segments of 1 and 3 into the segment of 5",
+			bwaBefore:    makeInt64BWAFromWhite([][]int64{{37}, {0, 0}, {23, 31, 42}}, 4),
+			addedElement: 29,
+			bwaAfter:     makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {0, 0, 0}, {23, 29, 31, 37, 42}}, 5),
+		},
+		{
+			name:         "chain: merge with the segments of 2 and 5 into the segment of 8",
+			bwaBefore:    makeInt64BWAFromWhite([][]int64{{0}, {19, 41}, {0, 0, 0}, {23, 29, 31, 37, 42}}, 7),
+			addedElement: 30,
+			bwaAfter: makeInt64BWAFromWhite(
+				[][]int64{{0}, {0, 0}, {0, 0, 0}, {0, 0, 0, 0, 0}, {19, 23, 29, 30, 31, 37, 41, 42}}, 8),
 		},
 	}
 	for _, tt := range tests { //nolint:paralleltest
@@ -65,44 +84,45 @@ func TestBWArr_InsertIntoReactivatedSegment(t *testing.T) {
 	t.Parallel()
 	bwa := New(int64Cmp, 0)
 	for i := int64(1); i <= 7; i++ {
-		bwa.Insert(i) // total=7: rank2={1,2,3,4}, rank1={5,6}, rank0={7}
+		bwa.Insert(i) // 7 elements: the segment of 5 = {1,2,3,4,5}, the segment of 2 = {6,7}
 	}
-	// Mark the last element of the rank-2 segment deleted (segment stays active).
-	_, found := bwa.Delete(4)
+	// Mark the last element of the segment of 5 deleted (one deleted element keeps it active).
+	_, found := bwa.Delete(5)
 	require.True(t, found)
-	// Merge the dirty rank-2 segment upward, deactivating it...
+	// Merge the dirty segment of 5 upward into the segment of 8, deactivating it...
 	bwa.Insert(8)
-	// ...and grow until it is reactivated as the insert destination.
-	for i := int64(9); i <= 12; i++ {
+	// ...and grow until it is reactivated as the insert destination: 18 = 13 + 5.
+	for i := int64(9); i <= 18; i++ {
 		bwa.Insert(i)
 	}
 	validateBWArr(t, bwa)
+	require.True(t, bwa.active(3), "the segment of 5 must be active again")
 
-	assert.True(t, bwa.Has(12), "freshly inserted element must be findable")
-	assert.Equal(t, 11, bwa.Len(), "12 inserted, 1 deleted")
+	assert.True(t, bwa.Has(18), "freshly inserted element must be findable")
+	assert.Equal(t, 17, bwa.Len(), "18 inserted, 1 deleted")
 	visited := 0
 	bwa.Ascend(func(int64) bool { visited++; return true })
-	assert.Equal(t, 11, visited, "Ascend must visit all live elements")
+	assert.Equal(t, 17, visited, "Ascend must visit all live elements")
 }
 
 func TestBWArr_InsertAfterClearKeepingSegments(t *testing.T) {
 	t.Parallel()
 	bwa := New(int64Cmp, 0)
-	for i := int64(1); i <= 4; i++ {
-		bwa.Insert(i) // rank2={1,2,3,4}
+	for i := int64(1); i <= 5; i++ {
+		bwa.Insert(i) // the segment of 5 = {1,2,3,4,5}
 	}
-	// The retained rank-2 segment keeps a deleted flag over Clear(false).
-	_, found := bwa.Delete(4)
+	// The retained segment of 5 keeps a deleted flag over Clear(false).
+	_, found := bwa.Delete(5)
 	require.True(t, found)
 	bwa.Clear(false)
 
-	for i := int64(101); i <= 104; i++ {
-		bwa.Insert(i) // the 4th insert reuses the retained rank-2 segment
+	for i := int64(101); i <= 105; i++ {
+		bwa.Insert(i) // the 5th insert reuses the retained segment of 5
 	}
 	validateBWArr(t, bwa)
 
-	assert.Equal(t, 4, bwa.Len())
-	for i := int64(101); i <= 104; i++ {
+	assert.Equal(t, 5, bwa.Len())
+	for i := int64(101); i <= 105; i++ {
 		assert.Truef(t, bwa.Has(i), "element %d must be findable after Clear(false) and reinsert", i)
 	}
 }
@@ -470,7 +490,8 @@ func TestBWArr_MinMaxDuplicateRun(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			for _, count := range []int{1023, 1024} {
+			// The largest number of segments (7), and a single segment.
+			for _, count := range []int{986, 987} {
 				t.Run(strconv.Itoa(count), func(t *testing.T) {
 					t.Parallel()
 					bwa := New(stabValCmp, count)
@@ -556,45 +577,55 @@ func TestBWArr_Delete(t *testing.T) {
 			expected:        false,
 		},
 		{
-			name:            "remove from first segment",
-			before:          makeInt64BWAFromWhite([][]int64{{17}, {23, 42}}, 3),
+			name:            "segment of 1: the segment is dropped",
+			before:          makeInt64BWAFromWhite([][]int64{{17}, {0, 0}, {23, 37, 42}}, 4),
 			elementToDelete: 17,
-			after:           makeInt64BWAFromWhite([][]int64{{0}, {23, 42}}, 2),
+			after:           makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {23, 37, 42}}, 3),
 			expected:        true,
 		},
 		{
-			name:            "remove from second segment with demote to first",
+			name:            "segment of 2: demote to the segment of 1",
 			before:          makeInt64BWAFromWhite([][]int64{{0}, {23, 42}}, 2),
 			elementToDelete: 23,
 			after:           makeInt64BWAFromWhite([][]int64{{42}, {0, 0}}, 1),
 			expected:        true,
 		},
 		{
-			name:            "remove from second segment with merge",
-			before:          makeInt64BWAFromWhite([][]int64{{17}, {23, 42}}, 3),
+			name:            "segment of 3: demote to the segment of 2",
+			before:          makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {17, 23, 42}}, 3),
 			elementToDelete: 23,
-			after:           makeInt64BWAFromWhite([][]int64{{0}, {17, 42}}, 2),
+			after:           makeInt64BWAFromWhite([][]int64{{0}, {17, 42}, {0, 0, 0}}, 2),
 			expected:        true,
 		},
 		{
-			name:            "remove from third without demote",
-			before:          makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {17, 23, 37, 42}}, 4),
+			name:            "segment of 3: merge with the segment of 1",
+			before:          makeInt64BWAFromWhite([][]int64{{19}, {0, 0}, {17, 23, 42}}, 4),
 			elementToDelete: 23,
-			after:           markDel(makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {17, 23, 37, 42}}, 4), bwaIdx{2, 1}),
+			after:           makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {17, 19, 42}}, 3),
 			expected:        true,
 		},
 		{
-			name:            "remove from third with demote to second",
-			before:          markDel(makeInt64BWAFromWhite([][]int64{{1}, {0, 0}, {17, 23, 37, 42}}, 5), bwaIdx{2, 2}),
+			name:            "segment of 5: one deleted element is below the threshold",
+			before:          makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {0, 0, 0}, {17, 23, 31, 37, 42}}, 5),
 			elementToDelete: 23,
-			after:           makeInt64BWAFromWhite([][]int64{{1}, {17, 42}, {0, 0, 0, 0}}, 3),
+			after: markDel(
+				makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {0, 0, 0}, {17, 23, 31, 37, 42}}, 5), bwaIdx{3, 1}),
+			expected: true,
+		},
+		{
+			name: "segment of 5: the second deleted element demotes to the segment of 3",
+			before: markDel(
+				makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {0, 0, 0}, {17, 23, 31, 37, 42}}, 5), bwaIdx{3, 2}),
+			elementToDelete: 23,
+			after:           makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {17, 37, 42}, {0, 0, 0, 0, 0}}, 3),
 			expected:        true,
 		},
 		{
-			name:            "remove from third with merge with second",
-			before:          markDel(makeInt64BWAFromWhite([][]int64{{0}, {19, 41}, {17, 23, 37, 42}}, 6), bwaIdx{2, 2}),
+			name: "segment of 5: the second deleted element merges with the segment of 2",
+			before: markDel(
+				makeInt64BWAFromWhite([][]int64{{0}, {19, 41}, {0, 0, 0}, {17, 23, 31, 37, 42}}, 7), bwaIdx{3, 2}),
 			elementToDelete: 23,
-			after:           makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {17, 19, 41, 42}}, 4),
+			after:           makeInt64BWAFromWhite([][]int64{{0}, {0, 0}, {0, 0, 0}, {17, 19, 37, 41, 42}}, 5),
 			expected:        true,
 		},
 	}
@@ -628,7 +659,7 @@ func TestBWArr_DeleteFromEmpty(t *testing.T) {
 func TestBWArr_RandomDelete(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewSource(42))
-	const elements = 63
+	const elements = 54 // One less than a segment size: four segments (34 + 13 + 5 + 2).
 	bwa := New(int64Cmp, 0)
 	toDel := make([]int64, elements)
 	for i := range elements {
@@ -817,7 +848,7 @@ func TestBWArr_Ascend(t *testing.T) {
 func TestBWArr_AscendRandom(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewSource(2342))
-	const elements = 1023
+	const elements = manySegments
 	bwa := New(int64Cmp, elements)
 	for range elements {
 		bwa.Insert(int64(r.Intn(100)))
@@ -834,7 +865,7 @@ func TestBWArr_AscendRandom(t *testing.T) {
 
 func TestBWArr_AscendWithDeleted(t *testing.T) {
 	t.Parallel()
-	const elemsNum, toDel = 1023, 241
+	const elemsNum, toDel = manySegments, 241
 	elems := make([]int64, elemsNum)
 	for i := range elems {
 		elems[i] = int64(i)
@@ -859,7 +890,7 @@ func TestBWArr_AscendWithDeleted(t *testing.T) {
 
 func TestBWArr_AscendStability(t *testing.T) {
 	t.Parallel()
-	const elemsNum = 1023
+	const elemsNum = manySegments
 
 	bwa := New(stabValCmp, elemsNum)
 	for i := range elemsNum {
@@ -877,7 +908,7 @@ func TestBWArr_AscendStability(t *testing.T) {
 
 func TestBWArr_AscendGreaterOrEqual(t *testing.T) {
 	t.Parallel()
-	const elemsNum = 1023
+	const elemsNum = manySegments
 	bwa := New(int64Cmp, elemsNum)
 	for i := range elemsNum {
 		bwa.Insert(int64(i))
@@ -902,7 +933,7 @@ func TestBWArr_AscendGreaterOrEqual(t *testing.T) {
 
 func TestBWArr_AscendLessThan(t *testing.T) {
 	t.Parallel()
-	const elemsNum = 1023
+	const elemsNum = manySegments
 	const pivot = 780
 	bwa := New(int64Cmp, elemsNum)
 	for i := range elemsNum {
@@ -927,7 +958,7 @@ func TestBWArr_AscendLessThan(t *testing.T) {
 
 func TestBWArr_AscendRange(t *testing.T) {
 	t.Parallel()
-	const elemsNum = 1023
+	const elemsNum = manySegments
 	bwa := New(int64Cmp, elemsNum)
 	for i := range elemsNum {
 		bwa.Insert(int64(i))
@@ -970,8 +1001,8 @@ func TestBWArr_AscendRangeInSegmentGap(t *testing.T) {
 	t.Parallel()
 	bwa := New(int64Cmp, 0)
 	bwa.Insert(3)
-	bwa.Insert(7) // rank1={3,7} straddles [4, 6)
-	bwa.Insert(1) // rank0={1}
+	bwa.Insert(7)
+	bwa.Insert(1) // One segment {1,3,7}: it straddles [4, 6)
 
 	var got []int64
 	iter := func(v int64) bool { got = append(got, v); return true }
@@ -1027,7 +1058,7 @@ func TestBWArr_Descend(t *testing.T) {
 func TestBWArr_DescendRandom(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewSource(2342))
-	const elements = 1023
+	const elements = manySegments
 	bwa := New(int64Cmp, elements)
 	for range elements {
 		bwa.Insert(int64(r.Intn(100)))
@@ -1044,7 +1075,7 @@ func TestBWArr_DescendRandom(t *testing.T) {
 
 func TestBWArr_DescendWithDeleted(t *testing.T) {
 	t.Parallel()
-	const elemsNum, toDel = 1023, 241
+	const elemsNum, toDel = manySegments, 241
 	elems := make([]int64, elemsNum)
 	for i := range elems {
 		elems[i] = int64(i)
@@ -1069,7 +1100,7 @@ func TestBWArr_DescendWithDeleted(t *testing.T) {
 
 func TestBWArr_DescendStability(t *testing.T) {
 	t.Parallel()
-	const elemsNum = 1023
+	const elemsNum = manySegments
 
 	bwa := New(stabValCmp, elemsNum)
 	for i := range elemsNum {
@@ -1087,7 +1118,7 @@ func TestBWArr_DescendStability(t *testing.T) {
 
 func TestBWArr_DescendGreaterOrEqual(t *testing.T) {
 	t.Parallel()
-	const elemsNum = 1023
+	const elemsNum = manySegments
 	bwa := New(int64Cmp, elemsNum)
 	for i := 8; i < elemsNum; i++ {
 		bwa.Insert(int64(i))
@@ -1106,7 +1137,7 @@ func TestBWArr_DescendGreaterOrEqual(t *testing.T) {
 
 func TestBWArr_DescendLessThan(t *testing.T) {
 	t.Parallel()
-	const elemsNum = 1023
+	const elemsNum = manySegments
 	bwa := New(int64Cmp, elemsNum)
 	for i := range elemsNum - 8 {
 		bwa.Insert(int64(i))
@@ -1125,7 +1156,7 @@ func TestBWArr_DescendLessThan(t *testing.T) {
 
 func TestBWArr_DescendRange(t *testing.T) {
 	t.Parallel()
-	const elemsNum = 1023
+	const elemsNum = manySegments
 	bwa := New(int64Cmp, elemsNum)
 	for i := range elemsNum {
 		bwa.Insert(int64(i))
@@ -1168,8 +1199,8 @@ func TestBWArr_DescendRangeInSegmentGap(t *testing.T) {
 	t.Parallel()
 	bwa := New(int64Cmp, 0)
 	bwa.Insert(3)
-	bwa.Insert(7) // rank1={3,7} straddles [4, 6)
-	bwa.Insert(1) // rank0={1}
+	bwa.Insert(7)
+	bwa.Insert(1) // One segment {1,3,7}: it straddles [4, 6)
 
 	var got []int64
 	iter := func(v int64) bool { got = append(got, v); return true }
@@ -1322,7 +1353,7 @@ func TestBWArr_UnorderedWalk(t *testing.T) {
 
 	t.Run("large dataset", func(t *testing.T) {
 		t.Parallel()
-		const elemsNum = 1023
+		const elemsNum = manySegments
 		bwa := New(int64Cmp, elemsNum)
 
 		// Insert random elements
@@ -1367,31 +1398,31 @@ func TestBWArr_UnorderedWalk(t *testing.T) {
 
 func TestBWArr_DeleteAutoCompact(t *testing.T) {
 	t.Parallel()
-	testArray := makeInt64BWAFromWhite([][]int64{{17}, {23, 42}}, 3)
+	testArray := makeInt64BWAFromWhite([][]int64{{17}, {0, 0}, {23, 37, 42}}, 4)
+	assert.Equal(t, 2, testArray.maxRank())
+	testArray.Delete(23) // The segment of 3 takes the element of the segment of 1 and stays the top one.
+	assert.Equal(t, 2, testArray.maxRank())
+	testArray.Delete(42) // The segment of 3 is demoted to the segment of 2.
 	assert.Equal(t, 1, testArray.maxRank())
-	testArray.Delete(23)
-	assert.Equal(t, 1, testArray.maxRank())
-	testArray.Delete(42)
-	assert.Equal(t, 0, testArray.maxRank())
-	assert.Len(t, testArray.whiteSegments[0].elements, 1)
-	// Segment with rank 1 is deleted
-	assert.Empty(t, testArray.whiteSegments[1].elements)
-	assert.Nil(t, testArray.whiteSegments[1].deleted)
+	assert.Len(t, testArray.whiteSegments[1].elements, 2)
+	// Segment with rank 2 is deleted
+	assert.Empty(t, testArray.whiteSegments[2].elements)
+	assert.Nil(t, testArray.whiteSegments[2].deleted)
 }
 
 func TestBWArr_DeleteAutoCompactNoEffect(t *testing.T) {
 	t.Parallel()
-	testArray := makeInt64BWAFromWhite([][]int64{{17}, {23, 42}}, 3)
-	testArray.maxSegmentRankToKeep = 1
-	assert.Equal(t, 1, testArray.maxRank())
+	testArray := makeInt64BWAFromWhite([][]int64{{17}, {0, 0}, {23, 37, 42}}, 4)
+	testArray.maxSegmentRankToKeep = 2
+	assert.Equal(t, 2, testArray.maxRank())
 	testArray.Delete(23)
-	assert.Equal(t, 1, testArray.maxRank())
+	assert.Equal(t, 2, testArray.maxRank())
 	testArray.Delete(42)
-	assert.Equal(t, 0, testArray.maxRank())
-	assert.Len(t, testArray.whiteSegments[0].elements, 1)
-	// Segment with rank 1 is preserved
+	assert.Equal(t, 1, testArray.maxRank())
 	assert.Len(t, testArray.whiteSegments[1].elements, 2)
-	assert.NotNil(t, testArray.whiteSegments[1].deleted)
+	// Segment with rank 2 is preserved
+	assert.Len(t, testArray.whiteSegments[2].elements, 3)
+	assert.NotNil(t, testArray.whiteSegments[2].deleted)
 }
 
 func int64Cmp(a, b int64) int {
@@ -1452,12 +1483,12 @@ func testNewBWArr[T any](t *testing.T, cmp CmpFunc[T]) {
 		{
 			name:              "capacity = 7",
 			capacity:          7,
-			wantWhiteSegments: 3,
+			wantWhiteSegments: 4, // 1, 2, 3, 5
 		},
 		{
 			name:              "capacity = 8",
 			capacity:          8,
-			wantWhiteSegments: 4,
+			wantWhiteSegments: 5, // 1, 2, 3, 5, 8
 		},
 	}
 	for _, tt := range tests { //nolint:paralleltest
@@ -1471,30 +1502,45 @@ func testNewBWArr[T any](t *testing.T, cmp CmpFunc[T]) {
 }
 
 func validateBWArr[T any](t *testing.T, bwa *BWArr[T]) {
-	deleted := 0
-	for i := range bwa.whiteSegments {
-		if bwa.active(i) {
-			deleted += bwa.whiteSegments[i].deletedNum
+	require.Zero(t, bwa.activeMask&(bwa.activeMask>>1), "two neighbour ranks must not be active together")
+	require.LessOrEqual(t, bwa.maxRank(), len(bwa.whiteSegments)-1)
+
+	total, deleted := 0, 0
+	for rank := range bwa.activeSegments {
+		seg := bwa.whiteSegments[rank]
+		require.Len(t, seg.elements, segmentSizes[rank])
+		total += segmentSizes[rank]
+		deleted += seg.deletedNum
+		// Occupancy invariant: consolidation fires as soon as the live elements fit into the previous
+		// segment size, so an active segment always has live elements to iterate.
+		threshold := 1
+		if rank > 0 {
+			threshold = segmentSizes[rank] - segmentSizes[rank-1]
 		}
+		require.Less(t, seg.deletedNum, threshold, "active segment %d violates the occupancy invariant", rank)
+		validateSegment(t, seg, bwa.cmp)
 	}
+	require.Equal(t, total, bwa.total, "total must equal the sum of active segments' sizes")
 	require.Equal(t, deleted, bwa.deletedTotal, "deletedTotal must equal the sum of active segments' deletedNum")
-
-	if len(bwa.whiteSegments) == 0 || bwa.total == 0 {
-		return
-	}
-
-	for i := range bwa.whiteSegments {
-		if bwa.total&(1<<i) == 0 {
-			continue
-		}
-		require.Len(t, bwa.whiteSegments[i].elements, 1<<i)
-		// Occupancy invariant: an active segment is always more than half live
-		// (consolidation fires at 50%), so it always has live elements to iterate.
-		require.LessOrEqual(t, bwa.whiteSegments[i].deletedNum, (1<<i-1)/2,
-			"active segment %d violates the occupancy invariant", i)
-		validateSegment(t, bwa.whiteSegments[i], bwa.cmp)
-	}
 }
+
+// zeckendorfMask returns the active-ranks mask for the given number of elements: the only set of segment
+// sizes that sums to total and has no two neighbour ranks.
+func zeckendorfMask(total int) uint64 {
+	var mask uint64
+	for rank := maxRanks - 1; rank >= 0; rank-- {
+		if segmentSizes[rank] <= total {
+			mask |= 1 << rank
+			total -= segmentSizes[rank]
+		}
+	}
+	return mask
+}
+
+// manySegments is one less than a segment size (2584). Every second rank is active at this size, so the
+// array has the largest number of segments it can have: 8 (1597 + 610 + 233 + 89 + 34 + 13 + 5 + 2).
+// It is odd: some tests keep the even values only and rely on that.
+const manySegments = 2583
 
 //nolint:exhaustruct
 func makeInt64BWAFromWhite(segs [][]int64, total int) *BWArr[int64] {
@@ -1502,6 +1548,7 @@ func makeInt64BWAFromWhite(segs [][]int64, total int) *BWArr[int64] {
 		whiteSegments: make([]segment[int64], len(segs)),
 		cmp:           int64Cmp,
 		total:         total,
+		activeMask:    zeckendorfMask(total),
 	}
 	for i, seg := range segs {
 		l := len(seg)
@@ -1513,9 +1560,10 @@ func makeInt64BWAFromWhite(segs [][]int64, total int) *BWArr[int64] {
 func bwaEqual[T any](t *testing.T, expected, actual *BWArr[T]) {
 	require.GreaterOrEqual(t, len(expected.whiteSegments), len(actual.whiteSegments))
 	require.Equal(t, expected.total, actual.total)
+	require.Equal(t, expected.activeMask, actual.activeMask)
 	require.Equal(t, expected.deletedTotal, actual.deletedTotal)
 	for seg := range expected.whiteSegments {
-		if expected.total&(1<<seg) == 0 {
+		if !expected.active(seg) {
 			continue
 		}
 		segmentsEqual(t, expected.whiteSegments[seg], actual.whiteSegments[seg])
@@ -1554,12 +1602,12 @@ func TestNewWithOptions_KeepSegments(t *testing.T) {
 		{
 			name:                  "keep 7 elements",
 			ElementsKeepAllocated: 7,
-			wantKeepSegmentRank:   2,
+			wantKeepSegmentRank:   3, // Segment of 5 elements.
 		},
 		{
 			name:                  "keep 8 elements",
 			ElementsKeepAllocated: 8,
-			wantKeepSegmentRank:   3,
+			wantKeepSegmentRank:   4, // Segment of 8 elements.
 		},
 	}
 	for _, tt := range tests {
