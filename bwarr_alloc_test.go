@@ -16,25 +16,26 @@ func TestBWArr_SizeOfEmpty(t *testing.T) {
 		expectedSize int
 	}{
 		// Count words (8 bytes):
-		// whiteSegments 3, total 1, deletedTotal 1, cmp 1, maxSegmentRankToKeep 1 --> 7;
-		// 7 * 8 = 56 bytes;
+		// whiteSegments 3, total 1, deletedTotal 1, cmp 1, maxSegmentRankToKeep 1,
+		// releaseUnusedSegments 1 (a bool, padded to a word) --> 8;
+		// 8 * 8 = 64 bytes;
 		{
 			name:         "Empty",
 			bwarr:        &BWArr[int64]{},
-			expectedSize: 56,
+			expectedSize: 64,
 		},
 		{
 			name:         "New(0)",
 			bwarr:        New[int64](int64Cmp, 0),
-			expectedSize: 56,
+			expectedSize: 64,
 		},
 		{
-			// BWArr 56 + 4 segments * 40 (elements slice 24, bitset pointer 8, deletedNum 8) = 216;
+			// BWArr 64 + 4 segments * 40 (elements slice 24, bitset pointer 8, deletedNum 8) = 224;
 			// elements (1+2+4+8) * 8 = 120; per segment a bitset struct 48, a layers slice backing
-			// with capacity 4 * 24 = 96, and one 8-byte word: 4 * 152 = 608; total 944.
+			// with capacity 4 * 24 = 96, and one 8-byte word: 4 * 152 = 608; total 952.
 			name:         "New(testAllocsSize)",
 			bwarr:        New[int64](int64Cmp, testAllocsSize),
-			expectedSize: 944,
+			expectedSize: 952,
 		},
 	}
 
@@ -76,6 +77,28 @@ func TestBWArr_Allocs_Insert(t *testing.T) {
 	})
 
 	assert.Equal(t, 0.0, allocs, "Expected zero memory allocations during insertions") // nolint:testifylint
+}
+
+// With ReleaseUnusedSegments the number of allocations is linear: a segment above the kept ones is allocated
+// again every time it becomes an insert destination.
+func TestBWArr_Allocs_InsertReleaseUnusedSegments(t *testing.T) {
+	const keep, elems = 64, 1 << 14
+	build := func(release bool) float64 {
+		return testing.AllocsPerRun(10, func() {
+			bwa := NewWithOptions(int64Cmp, 0, Options{ElementsKeepAllocated: keep, ReleaseUnusedSegments: release})
+			for i := range elems {
+				bwa.Insert(int64(i))
+			}
+		})
+	}
+	kept, released := build(false), build(true)
+
+	// A segment above the kept ones is the destination of one insert in every 2*keep.
+	const segmentAllocs = elems / (2 * keep)
+	const maxAllocsPerSegment = 6 // Elements, the bitset struct, its slice of layers and up to 3 layers.
+	assert.Greater(t, released, kept+segmentAllocs, "every segment allocation takes more than one allocation")
+	assert.Less(t, released, kept+segmentAllocs*maxAllocsPerSegment)
+	t.Logf("allocations for %d inserts: %.0f by default, %.0f with ReleaseUnusedSegments", elems, kept, released)
 }
 
 func TestBWArr_Allocs_ReplaceOrInsert(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"math/bits"
 )
 
-const defaultMaxSegmentRank = 2
+const defaultElementsKeepAllocated = 1024
 
 // BWArr is a Black-White Array, a fast, ordered data structure with O(log N) memory allocations
 // and O(log N) amortized complexity for insert, delete, and search operations. Can store equal
@@ -26,6 +26,7 @@ type BWArr[T any] struct {
 	cmp                  CmpFunc[T]
 	maxSegmentRankToKeep int // Always keep segments with rank <= maxSegmentRankToKeep
 	// If maxSegmentRankToKeep is 10 the structure will never shrink below 2047 elements.
+	releaseUnusedSegments bool // Release a segment with a higher rank as soon as it holds no data.
 }
 
 // CmpFunc is a comparison function that defines the ordering of elements.
@@ -45,20 +46,43 @@ type IteratorFunc[T any] func(item T) bool
 // number of elements to optimize initial memory allocation. Use 0 if the
 // capacity is unknown.
 func New[T any](cmp CmpFunc[T], capacity int) *BWArr[T] {
-	return NewWithOptions[T](cmp, capacity, Options{ElementsKeepAllocated: 1 << defaultMaxSegmentRank})
+	return NewWithOptions[T](cmp, capacity, Options{ElementsKeepAllocated: 0, ReleaseUnusedSegments: false})
 }
 
 type Options struct {
-	// Number of elements to keep allocated in segments after deletion to prevent allocations on smaller sizes.
+	// Number of elements to keep allocated in unused segments to prevent allocations on smaller sizes.
 	// Rounded down to a power of two: for example, if set to 10, segments of up to 8 elements stay allocated.
+	// Zero means the default: 1024.
 	ElementsKeepAllocated uint64
+
+	// ReleaseUnusedSegments makes BWArr release a segment as soon as it holds no data: when an insert merges it
+	// into a higher segment, and when a delete demotes it or merges it into a higher segment.
+	// Segments of up to ElementsKeepAllocated elements still stay allocated.
+	//
+	// By default unused segments are kept for reuse: a growing BWArr reserves up to two element slots per stored
+	// element, but needs only O(log N) allocations. With this option it reserves about one slot per element, and
+	// the number of allocations becomes linear: N inserts allocate about N / ElementsKeepAllocated segments.
+	// It allows to manage a tradeoff between the number of allocations and reserved memory.
+	//
+	// Pass capacity 0 together with this option. A segment pre-allocated for the capacity hint is not released
+	// at once: it stays allocated until the BWArr grows enough to use it, and is released, like any other
+	// segment, when it is merged into a higher one. So the hint only reserves memory earlier.
+	ReleaseUnusedSegments bool
 }
 
 // NewWithOptions creates a new empty BWArr with the given comparison function CmpFunc, capacity hint, and Options.
 // See Options struct for details on available options.
 func NewWithOptions[T any](cmp CmpFunc[T], capacity int, options Options) *BWArr[T] {
-	maxSegmentRankToKeep := bits.Len64(options.ElementsKeepAllocated) - 1 //nolint: gosec
-	bwa := &BWArr[T]{cmp: cmp, total: 0, maxSegmentRankToKeep: maxSegmentRankToKeep}
+	elementsKeepAllocated := options.ElementsKeepAllocated
+	if elementsKeepAllocated == 0 {
+		elementsKeepAllocated = defaultElementsKeepAllocated
+	}
+	bwa := &BWArr[T]{
+		cmp:                   cmp,
+		total:                 0,
+		maxSegmentRankToKeep:  bits.Len64(elementsKeepAllocated) - 1,
+		releaseUnusedSegments: options.ReleaseUnusedSegments,
+	}
 
 	wSegNum := calculateWhiteSegmentsQuantity(capacity)
 	if wSegNum > 0 {
@@ -93,6 +117,12 @@ func (bwa *BWArr[T]) Insert(element T) {
 	for segmentNumber := range destSegRank {
 		mergeSegments(&bwa.whiteSegments[segmentNumber], destSeg, bwa.cmp, destReadPtr)
 		destReadPtr -= 1 << segmentNumber
+	}
+	if bwa.releaseUnusedSegments {
+		// Every segment below the destination has been merged into it and holds no data anymore.
+		for rank := bwa.maxSegmentRankToKeep + 1; rank < destSegRank; rank++ {
+			bwa.whiteSegments[rank] = segment[T]{} //nolint:exhaustruct
+		}
 	}
 	bwa.total++
 }
@@ -229,11 +259,12 @@ func (bwa *BWArr[T]) Clear(dropSegments bool) {
 // The operation has O(N) time and space complexity.
 func (bwa *BWArr[T]) Clone() *BWArr[T] {
 	newBWA := &BWArr[T]{
-		whiteSegments:        make([]segment[T], len(bwa.whiteSegments)),
-		total:                bwa.total,
-		deletedTotal:         bwa.deletedTotal,
-		cmp:                  bwa.cmp,
-		maxSegmentRankToKeep: bwa.maxSegmentRankToKeep,
+		whiteSegments:         make([]segment[T], len(bwa.whiteSegments)),
+		total:                 bwa.total,
+		deletedTotal:          bwa.deletedTotal,
+		cmp:                   bwa.cmp,
+		maxSegmentRankToKeep:  bwa.maxSegmentRankToKeep,
+		releaseUnusedSegments: bwa.releaseUnusedSegments,
 	}
 
 	for i := range bwa.activeSegments {
@@ -373,14 +404,20 @@ func (bwa *BWArr[T]) del(segNum, index int) (deleted T) {
 	if !bwa.active(segNum - 1) { // Lower neighbor is free - demote into it; otherwise merge with it.
 		bwa.ensureSeg(segNum - 1)
 		demoteSegment(seg, &bwa.whiteSegments[segNum-1])
-		if bwa.maxRank() == segNum && segNum > bwa.maxSegmentRankToKeep {
+		// The demoted segment holds no data anymore. By default only the top segment is released:
+		// a lower one becomes an insert destination again soon.
+		if segNum > bwa.maxSegmentRankToKeep && (bwa.releaseUnusedSegments || bwa.maxRank() == segNum) {
 			bwa.whiteSegments[segNum] = segment[T]{} //nolint:exhaustruct
 		}
 	} else {
+		lowSeg := &bwa.whiteSegments[segNum-1]
 		moveNonDeletedValuesToSegmentEnd(seg)
 		// The lower-rank segment holds the newer elements (FIFO invariant), so lowSegIsNewer=true.
-		mergeSegmentsDirty(&bwa.whiteSegments[segNum-1], seg, bwa.cmp, halfSegmentCapacity, true)
-		seg.deletedNum = bwa.whiteSegments[segNum-1].deletedNum
+		mergeSegmentsDirty(lowSeg, seg, bwa.cmp, halfSegmentCapacity, true)
+		seg.deletedNum = lowSeg.deletedNum
+		if bwa.releaseUnusedSegments && segNum-1 > bwa.maxSegmentRankToKeep {
+			*lowSeg = segment[T]{} //nolint:exhaustruct
+		}
 	}
 	// Both consolidation paths remove exactly half a segment's worth of deleted elements from the accounting.
 	bwa.total -= halfSegmentCapacity
