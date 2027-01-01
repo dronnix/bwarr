@@ -756,23 +756,121 @@ func TestBWArr_Clone(t *testing.T) {
 
 func TestBWArr_CloneKeepsOptions(t *testing.T) {
 	t.Parallel()
-	const keep = 1 << 10
-	bwa := NewWithOptions(int64Cmp, 0, Options{ElementsKeepAllocated: keep})
-	for i := range int64(keep) {
-		bwa.Insert(i)
-	}
+	const keep, elems = 1 << 6, 1 << 10
+	for _, release := range []bool{false, true} {
+		bwa := NewWithOptions(int64Cmp, 0, Options{ElementsKeepAllocated: keep, ReleaseUnusedSegments: release})
+		for i := range int64(elems) {
+			bwa.Insert(i)
+		}
 
-	clone := bwa.Clone()
-	assert.Equal(t, bwa.maxSegmentRankToKeep, clone.maxSegmentRankToKeep)
+		clone := bwa.Clone()
+		assert.Equal(t, bwa.maxSegmentRankToKeep, clone.maxSegmentRankToKeep)
+		assert.Equal(t, release, clone.releaseUnusedSegments)
 
-	// Shrinking the clone must retain segments exactly like the original does.
-	for i := range int64(keep) {
-		bwa.Delete(i)
-		clone.Delete(i)
+		// Shrinking the clone must retain segments exactly like the original does.
+		for i := range int64(elems) {
+			bwa.Delete(i)
+			clone.Delete(i)
+		}
+		for rank := range bwa.whiteSegments {
+			assert.Len(t, clone.whiteSegments[rank].elements, len(bwa.whiteSegments[rank].elements),
+				"rank %d, release %t", rank, release)
+		}
 	}
-	for rank := range bwa.whiteSegments {
-		assert.Len(t, clone.whiteSegments[rank].elements, len(bwa.whiteSegments[rank].elements), "rank %d", rank)
+}
+
+// Runs the same random operations on two arrays, one of them with ReleaseUnusedSegments:
+// the option must not change any result, and no unused segment above the kept ones may stay allocated
+// (validateBWArr checks that).
+func TestBWArr_ReleaseUnusedSegments_SameResults(t *testing.T) {
+	t.Parallel()
+	const keep, ops, maxLen, valRange = 4, 3000, 300, 1000
+	r := rand.New(rand.NewSource(42))
+	kept := NewWithOptions(int64Cmp, 0, Options{ElementsKeepAllocated: keep})
+	released := NewWithOptions(int64Cmp, 0, Options{ElementsKeepAllocated: keep, ReleaseUnusedSegments: true})
+
+	growing := true
+	for op := range ops {
+		// Grow up to maxLen, then shrink to almost empty, and again.
+		if kept.Len() >= maxLen {
+			growing = false
+		} else if kept.Len() <= 2 {
+			growing = true
+		}
+		insertChance := 30
+		if growing {
+			insertChance = 70
+		}
+
+		val := int64(r.Intn(valRange))
+		switch choice := r.Intn(100); {
+		case choice < insertChance:
+			kept.Insert(val)
+			released.Insert(val)
+		case choice < 90:
+			want, wantFound := kept.Delete(val)
+			got, found := released.Delete(val)
+			require.Equal(t, wantFound, found, "op %d: Delete(%d)", op, val)
+			require.Equal(t, want, got, "op %d: Delete(%d)", op, val)
+		case choice < 95:
+			want, wantFound := kept.DeleteMin()
+			got, found := released.DeleteMin()
+			require.Equal(t, wantFound, found, "op %d: DeleteMin", op)
+			require.Equal(t, want, got, "op %d: DeleteMin", op)
+		default:
+			want, wantFound := kept.DeleteMax()
+			got, found := released.DeleteMax()
+			require.Equal(t, wantFound, found, "op %d: DeleteMax", op)
+			require.Equal(t, want, got, "op %d: DeleteMax", op)
+		}
+		require.Equal(t, kept.Len(), released.Len(), "op %d: Len", op)
+		require.Equal(t, kept.Has(val), released.Has(val), "op %d: Has(%d)", op, val)
+		validateBWArr(t, released)
+
+		if op%100 == 0 {
+			var want, got []int64
+			kept.Ascend(func(v int64) bool { want = append(want, v); return true })
+			released.Ascend(func(v int64) bool { got = append(got, v); return true })
+			require.Equal(t, want, got, "op %d: Ascend", op)
+		}
 	}
+}
+
+//nolint:exhaustruct
+func TestBWArr_ReleaseUnusedSegments_Delete(t *testing.T) {
+	t.Parallel()
+	t.Run("demoted segment is released even if it is not the top one", func(t *testing.T) {
+		t.Parallel()
+		bwa := makeInt64BWAFromWhite([][]int64{{0}, {23, 42}, {50, 60, 70, 80}}, 6)
+		bwa.releaseUnusedSegments = true
+		_, found := bwa.Delete(23)
+		require.True(t, found)
+		validateBWArr(t, bwa)
+		assert.Equal(t, []int64{42}, bwa.whiteSegments[0].elements)
+		assert.Empty(t, bwa.whiteSegments[1].elements)
+		assert.Nil(t, bwa.whiteSegments[1].deleted)
+	})
+	t.Run("segment merged into the higher one is released", func(t *testing.T) {
+		t.Parallel()
+		bwa := markDel(makeInt64BWAFromWhite([][]int64{{0}, {19, 41}, {17, 23, 37, 42}}, 6), bwaIdx{2, 2})
+		bwa.releaseUnusedSegments = true
+		_, found := bwa.Delete(23)
+		require.True(t, found)
+		validateBWArr(t, bwa)
+		assert.Equal(t, []int64{17, 19, 41, 42}, bwa.whiteSegments[2].elements)
+		assert.Empty(t, bwa.whiteSegments[1].elements)
+		assert.Nil(t, bwa.whiteSegments[1].deleted)
+	})
+	t.Run("without the option both segments stay allocated", func(t *testing.T) {
+		t.Parallel()
+		bwa := makeInt64BWAFromWhite([][]int64{{0}, {23, 42}, {50, 60, 70, 80}}, 6)
+		bwa.Delete(23)
+		assert.Len(t, bwa.whiteSegments[1].elements, 2)
+
+		bwa = markDel(makeInt64BWAFromWhite([][]int64{{0}, {19, 41}, {17, 23, 37, 42}}, 6), bwaIdx{2, 2})
+		bwa.Delete(23)
+		assert.Len(t, bwa.whiteSegments[1].elements, 2)
+	})
 }
 
 func TestBWArr_Ascend(t *testing.T) {
@@ -1479,6 +1577,14 @@ func validateBWArr[T any](t *testing.T, bwa *BWArr[T]) {
 	}
 	require.Equal(t, deleted, bwa.deletedTotal, "deletedTotal must equal the sum of active segments' deletedNum")
 
+	if bwa.releaseUnusedSegments {
+		for rank := bwa.maxSegmentRankToKeep + 1; rank < len(bwa.whiteSegments); rank++ {
+			if !bwa.active(rank) {
+				require.Empty(t, bwa.whiteSegments[rank].elements, "unused segment %d must be released", rank)
+			}
+		}
+	}
+
 	if len(bwa.whiteSegments) == 0 || bwa.total == 0 {
 		return
 	}
@@ -1547,9 +1653,14 @@ func TestNewWithOptions_KeepSegments(t *testing.T) {
 	}
 	tests := []testCase{
 		{
-			name:                  "keep 0 elements",
+			name:                  "0 means the default: 1024 elements",
 			ElementsKeepAllocated: 0,
-			wantKeepSegmentRank:   -1,
+			wantKeepSegmentRank:   10,
+		},
+		{
+			name:                  "keep 1 element",
+			ElementsKeepAllocated: 1,
+			wantKeepSegmentRank:   0,
 		},
 		{
 			name:                  "keep 7 elements",
