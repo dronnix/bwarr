@@ -789,20 +789,25 @@ func TestBWArr_ReleaseUnusedSegments_SameResults(t *testing.T) {
 	kept := NewWithOptions(int64Cmp, 0, Options{ElementsKeepAllocated: keep})
 	released := NewWithOptions(int64Cmp, 0, Options{ElementsKeepAllocated: keep, ReleaseUnusedSegments: true})
 
-	growing := true
+	growing, shrinks := true, 0
 	for op := range ops {
 		// Grow up to maxLen, then shrink to almost empty, and again.
-		if kept.Len() >= maxLen {
+		if growing && kept.Len() >= maxLen {
 			growing = false
-		} else if kept.Len() <= 2 {
+		} else if !growing && kept.Len() <= 2 {
 			growing = true
-		}
-		insertChance := 30
-		if growing {
-			insertChance = 70
+			shrinks++
 		}
 
 		val := int64(r.Intn(valRange))
+		insertChance := 70
+		if !growing {
+			// No inserts while shrinking, and a value that is in the array: the closest one at or above val.
+			// A random value misses too often, and the array would never get empty.
+			insertChance = 0
+			kept.AscendGreaterOrEqual(val, func(v int64) bool { val = v; return false })
+		}
+
 		switch choice := r.Intn(100); {
 		case choice < insertChance:
 			kept.Insert(val)
@@ -834,6 +839,8 @@ func TestBWArr_ReleaseUnusedSegments_SameResults(t *testing.T) {
 			require.Equal(t, want, got, "op %d: Ascend", op)
 		}
 	}
+	// The schedule must really go through full cycles: segments are released and allocated again in each.
+	require.GreaterOrEqual(t, shrinks, 2, "the array must shrink to almost empty more than once")
 }
 
 //nolint:exhaustruct
