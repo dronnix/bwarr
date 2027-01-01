@@ -52,6 +52,12 @@ type Options struct {
 	// Number of elements to keep allocated in segments after deletion to prevent allocations on smaller sizes.
 	// Rounded down to a power of two: for example, if set to 10, segments of up to 8 elements stay allocated.
 	ElementsKeepAllocated uint64
+
+	// If an insert operation moves elements to higher segment, current one will be deleted, except segments
+	// needed for storing ElementsKeepAllocated. Note, that it switches BWArr from logarithmic number of allocations
+	// to the linear one: for ElementsKeepAllocated = 1000, an allocation will happen for each ~1000h inserted element.
+	// It allows to manage a tradeoff between the number of allocations and reserved memory.
+	DeleteUnusedSegmentsOnInsert bool
 }
 
 // NewWithOptions creates a new empty BWArr with the given comparison function CmpFunc, capacity hint, and Options.
