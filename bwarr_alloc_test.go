@@ -151,7 +151,12 @@ func TestBWArr_Allocs_Delete(t *testing.T) {
 		idx++
 	})
 
-	assert.Equal(t, 0.0, allocs, "Expected zero memory allocations during Delete operations") // nolint:testifylint
+	// Delete allocates only when it demotes the top segment into a released one. Here it happens once: the top
+	// segment (8 elements) is demoted into the segment of 5 elements, which was released when the top appeared.
+	// One segment takes 4 allocations (see TestBWArr_Allocs_New). Smaller segments are always kept allocated.
+	const expectedAllocs = 4
+
+	assert.Equal(t, expectedAllocs, int(allocs), "Expected allocations of one segment during Delete operations")
 }
 
 func TestBWArr_Allocs_DeleteMin(t *testing.T) {
@@ -480,9 +485,11 @@ func TestBWArr_Allocs_ShouldBeLessAfterCompact(t *testing.T) {
 	bwarr.Compact()
 	szAfter := calculateBWArrSize(bwarr)
 
-	const expectedReductionFactor = 1.9 // Struct root fields remain unchanged so a bit less than 2x reduction is expected
+	// The segment below the top one (610 elements) is already released on insert, so 1024 elements take
+	// 1972 slots before Compact and 1024 after it. Struct root fields and empty segments remain unchanged.
+	const expectedReductionFactor = 1.6
 
-	assert.Greater(t, float64(szBefore)/float64(szAfter), expectedReductionFactor, "BWArr size should be ~ twice less after Compact")
+	assert.Greater(t, float64(szBefore)/float64(szAfter), expectedReductionFactor, "BWArr size should be ~1.6 times less after Compact")
 }
 
 // calculateBWArrSize calculates the total size of a BWArr struct including all nested fields

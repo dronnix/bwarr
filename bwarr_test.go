@@ -105,6 +105,36 @@ func TestBWArr_InsertIntoReactivatedSegment(t *testing.T) {
 	assert.Equal(t, 17, visited, "Ascend must visit all live elements")
 }
 
+// A new top segment is built from the previous top, which is right below it and cannot hold data while the
+// new top exists. So Insert releases it and allocates it again only after the top moves one rank higher.
+func TestBWArr_InsertReleasesSegmentBelowNewTop(t *testing.T) {
+	t.Parallel()
+	const keepRank, elems = 2, 1000 // Segments of up to 3 elements are never released; the top grows to 987.
+	bwa := NewWithOptions(int64Cmp, 0, Options{ElementsKeepAllocated: 3})
+	require.Equal(t, keepRank, bwa.maxSegmentRankToKeep)
+
+	for i := range elems {
+		bwa.Insert(int64(i))
+		total, top := i+1, bwa.maxRank()
+		for rank := range top + 1 {
+			var want bool
+			switch {
+			case rank <= keepRank:
+				want = true
+			case rank == top-1: // Released when the top appeared.
+				want = false
+			case rank == top-2: // Released when it was below the previous top; allocated again on its first reuse.
+				want = total >= segmentSizes[top]+segmentSizes[top-2]
+			default:
+				want = true
+			}
+			allocated := len(bwa.whiteSegments[rank].elements) != 0
+			require.Equal(t, want, allocated, "segment of rank %d at %d elements (top rank %d)", rank, total, top)
+		}
+	}
+	validateBWArr(t, bwa)
+}
+
 func TestBWArr_InsertAfterClearKeepingSegments(t *testing.T) {
 	t.Parallel()
 	bwa := New(int64Cmp, 0)

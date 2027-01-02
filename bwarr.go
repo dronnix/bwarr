@@ -54,7 +54,8 @@ func New[T any](cmp CmpFunc[T], capacity int) *BWArr[T] {
 }
 
 type Options struct {
-	// Number of elements to keep allocated in segments after deletion to prevent allocations on smaller sizes.
+	// Number of elements to keep allocated in segments to prevent allocations on smaller sizes: such segments
+	// are never released, neither after deletions nor when a new top segment appears on insert.
 	// Rounded down to a segment size (a Fibonacci number): for example, if set to 10, segments of up to
 	// 8 elements stay allocated.
 	ElementsKeepAllocated uint64
@@ -108,6 +109,14 @@ func (bwa *BWArr[T]) Insert(element T) {
 	// Every active rank below the destination was in the chain.
 	bwa.activeMask = mask&^(1<<destSegRank-1) | 1<<destSegRank
 	bwa.total++
+
+	// The destination is a new top segment, so the chain ended with the previous top, which is right below it.
+	// Two neighbour ranks are never active together, so that segment cannot hold data while this top exists:
+	// release it. Insert allocates it again only after the top moves one rank higher, so a growing BWArr
+	// allocates each segment at most twice. Delete allocates it if the top segment is demoted.
+	if below := destSegRank - 1; 1<<destSegRank > mask && below > bwa.maxSegmentRankToKeep {
+		bwa.whiteSegments[below] = segment[T]{} //nolint:exhaustruct
+	}
 }
 
 // ReplaceOrInsert inserts an element into the BWArr, or replaces an existing

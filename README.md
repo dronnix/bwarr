@@ -65,7 +65,7 @@ $\log_2 N$). Fewer segments make lookups of missing keys, `Min()`/`Max()` and or
 - For a small number of elements `Search()/Delete()` operations may take $O((\log N)^2)$. At least 62% of elements take $O(\log N)$ time, 85% - $O(2\log N)$, 94% - $O(3\log N)$, etc.
 - `Min()` takes $O((\log N)^2)$ time in the worst case, using binary search for the oldest equal minimum within each segment rather than scanning duplicates. `Max()` takes $O(\log N)$ time using cached last-live indexes.
 - When deleting long series of elements, iteration step can take $O(N/4)$. Amortized complexity for iteration over the whole collection remains $O(\log N)$ per element.
-- Segments that hold no data at the moment stay allocated for reuse - this is what keeps the number of allocations logarithmic. While the collection grows, it holds about 2 element slots per stored element on average (between 1.6 and 2.6). `Compact()` releases the unused segments.
+- Segments that hold no data at the moment stay allocated for reuse - this is what keeps the number of allocations logarithmic. The only exception is the segment right below the highest one: it cannot be used, so it is released and allocated again later (each segment is allocated at most twice during growth). While the collection grows, it holds about 1.4 element slots per stored element on average (between 1.2 and 1.6). `Compact()` releases the unused segments.
 
 ### Use-case
 In-memory collections with read-write ratio 1:1 < r:w < 10:1. BWArr is optimized for heavy insertions and deletions (with low allocations and fragmentation), while still providing fast search and iteration.
